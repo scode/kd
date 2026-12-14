@@ -39,7 +39,7 @@
 
 use super::{
     CreateArgs, OwnedWorkers, TAILSCALE_TAG, TS_API_CLIENT_ID, Ttl, UNIX_USER, default_worker_name,
-    normalize_worker_name, owned_workers,
+    normalize_worker_name, owned_workers, read_boat_json,
 };
 use crate::cmd::worker_bootstrap::init_script::{
     BASE_PACKAGES, bootstrap_packages, redact_auth_key, render_init_script, validate_package_name,
@@ -197,16 +197,17 @@ fn create_sandbox(
     setup_file: &std::path::Path,
 ) -> anyhow::Result<NewSandbox> {
     let args = boat_new_args(name, machine_type, ttl, setup_file);
-    let output = cmd!(sh, "boat {args...}")
-        .env_remove("TS_API_CLIENT_ID")
-        .env_remove("TS_API_CLIENT_SECRET")
-        .read()
-        .with_context(|| {
-            format!(
-                "boat new failed; a sandbox named '{name}' may exist anyway, check \
+    let output = read_boat_json(
+        cmd!(sh, "boat {args...}")
+            .env_remove("TS_API_CLIENT_ID")
+            .env_remove("TS_API_CLIENT_SECRET"),
+    )
+    .with_context(|| {
+        format!(
+            "boat new failed; a sandbox named '{name}' may exist anyway, check \
                  `kd boatworker list`"
-            )
-        })?;
+        )
+    })?;
     parse_new_output(&output)
 }
 
