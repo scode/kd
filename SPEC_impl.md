@@ -66,6 +66,9 @@ of exit status, and `query_data` tolerates `NOT_FOUND` while failing on any othe
   on the sandbox readable by every local account with the auth key in it.
 - `boat` is invoked without `--no-update`. Boat updates its own CLI on invocation unless told not to, and kd leaves that
   to the user (`BOAT_NO_UPDATE=1`); an update has not been seen to disturb `--json` output. Revisit if it does.
+- `boat ... --json` calls go through `read_boat_json`, not xshell's `read`. With `--json`, boat prints its errors to
+  stdout, and `read` discards stdout on a non-zero exit, which hides boat's message (such as "run `boat login`") and
+  breaks SPEC.md's promise that boat's own error passes through.
 
 ## kd tlworker
 

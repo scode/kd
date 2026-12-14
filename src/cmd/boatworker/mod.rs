@@ -494,12 +494,17 @@ struct ErrorEvent {
 /// This helper exists because boat writes its errors to stdout when given
 /// `--json`, not to stderr. A plain `read` captures stdout and discards it
 /// when the exit status is non-zero, so a signed-out `boat` used to fail
-/// with only "exited with non-zero code: 1" and no hint to run `boat
-/// login`. SPEC.md promises that kd passes boat's own error through.
+/// with only a non-zero exit code and no hint to run `boat login`. SPEC.md
+/// promises that kd passes boat's own error through.
 ///
 /// stderr stays inherited, as it is under `read`, so anything boat prints
 /// there still reaches the terminal as it happens. The command is not
 /// echoed, also as under `read`.
+///
+/// Only the program, arguments, cwd and environment carry over from `cmd`:
+/// the conversion to `std::process::Command` drops xshell-level settings
+/// such as `.stdin(..)` contents, `ignore_status` and `quiet`. Stdin is
+/// always null.
 pub(crate) fn read_boat_json(cmd: xshell::Cmd<'_>) -> anyhow::Result<String> {
     let display = cmd.to_string();
     let mut command = std::process::Command::from(cmd);
@@ -509,17 +514,33 @@ pub(crate) fn read_boat_json(cmd: xshell::Cmd<'_>) -> anyhow::Result<String> {
         .stderr(std::process::Stdio::inherit())
         .output()
         .with_context(|| format!("failed to run `{display}`"))?;
-    let stdout = String::from_utf8(output.stdout)
-        .with_context(|| format!("`{display}` printed non-UTF-8 output"))?;
     if !output.status.success() {
-        let detail = boat_error_message(&stdout)
-            .or_else(|| Some(stdout.trim().to_owned()).filter(|s| !s.is_empty()));
+        // Lossy on this path only: a failure report should keep the exit
+        // status and whatever text is readable rather than be replaced by
+        // a UTF-8 complaint.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = boat_error_message(&stdout).or_else(|| last_nonempty_line(&stdout));
         match detail {
             Some(detail) => bail!("`{display}` failed ({}): {detail}", output.status),
             None => bail!("`{display}` failed ({})", output.status),
         }
     }
-    Ok(stdout)
+    String::from_utf8(output.stdout)
+        .with_context(|| format!("`{display}` printed non-UTF-8 output"))
+}
+
+/// The last non-blank line of `stdout`, trimmed: the fallback detail for a
+/// failure without a recognizable error event.
+///
+/// Only one line, so that a boat that fails after printing a full listing
+/// page or a run of progress events does not paste all of it into the
+/// error. Whatever boat said last is the likeliest to explain the failure.
+fn last_nonempty_line(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 /// The message of the last `error` event in boat's `--json` output, if any.
@@ -545,7 +566,7 @@ mod tests {
 
     /// The signed-out case that motivated `read_boat_json`: boat's message,
     /// which tells the user to run `boat login`, must be recovered from the
-    /// verbatim line boat CLI prints on stdout.
+    /// line boat CLI 1.0.97 printed on stdout when signed out.
     #[test]
     fn boat_error_message_extracts_signed_out_error() {
         let stdout = r#"{"code":"unauthorized","error":"not signed in, or your session expired. run `boat login`","event":"error","status":401}"#;
@@ -586,6 +607,28 @@ mod tests {
 
         let ok = read_boat_json(cmd!(sh, "sh -c 'echo hello'")).unwrap();
         assert_eq!(ok.trim(), "hello");
+    }
+
+    /// Without an error event, the failure must still say something useful:
+    /// the last line boat printed if there is one (and only that line, so a
+    /// full listing is never pasted into the error), else the exit status.
+    #[test]
+    fn read_boat_json_falls_back_to_last_line_then_status() {
+        let sh = Shell::new().unwrap();
+        let noisy = "echo '{\"sandboxes\":[]}'; echo 'boat crashed'; echo; exit 2";
+        let msg = format!(
+            "{:#}",
+            read_boat_json(cmd!(sh, "sh -c {noisy}")).unwrap_err()
+        );
+        // The message also quotes the command, which here contains the
+        // listing text, so check what follows the status instead.
+        assert!(msg.ends_with("(exit status: 2): boat crashed"), "{msg}");
+
+        let msg = format!(
+            "{:#}",
+            read_boat_json(cmd!(sh, "sh -c 'exit 3'")).unwrap_err()
+        );
+        assert!(msg.contains('3'), "{msg}");
     }
 
     /// A bare name and its prefixed form must name the same worker, which is
