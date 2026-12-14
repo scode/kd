@@ -1306,12 +1306,40 @@ http_headers = { "X-Extra" = "1" }
             .unwrap()
     }
 
+    /// Whether the test host's `mv` is GNU coreutils, which
+    /// [`INSTALL_CODEX_CONFIG`] needs for `mv -T`.
+    ///
+    /// The installer only ever runs on an Ubuntu target, so it uses `-T`
+    /// deliberately: it makes the backup rename fail instead of moving into
+    /// a directory, which is the fail-closed behavior the test below checks.
+    /// BSD `mv` on a macOS controller has no `-T` (or `--version`), so there
+    /// the script fails before it reaches anything under test. Probing
+    /// `--version` rather than `-T` itself avoids touching the filesystem.
+    fn host_mv_is_gnu() -> bool {
+        std::process::Command::new("mv")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| {
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("GNU")
+            })
+    }
+
     /// A converged config replaces the live file only after preserving its
     /// previous bytes privately. Fresh installs need no backup, and a failed
     /// backup must leave the original file in place for recovery.
+    ///
+    /// Skipped, with a note on stderr, where the host `mv` is not GNU (see
+    /// [`host_mv_is_gnu`]); CI runs on Ubuntu and always exercises it.
     #[test]
     fn codex_config_install_backs_up_existing_files_and_fails_closed() {
         use std::os::unix::fs::PermissionsExt;
+        if !host_mv_is_gnu() {
+            eprintln!(
+                "skipping codex_config_install_backs_up_existing_files_and_fails_closed: \
+                 the installer needs GNU `mv -T`, which this host's mv lacks"
+            );
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join(".codex");
         fs::create_dir(&codex).unwrap();
