@@ -451,11 +451,12 @@ pub(crate) fn owned_workers(sh: &Shell) -> anyhow::Result<OwnedWorkers> {
     // boat needs none of the Tailscale OAuth pair `create` reads, which is
     // often exported in the same shell; keep it out of boat's environment
     // as the `boat new` and `boat ssh` calls do.
-    let output = cmd!(sh, "boat list --all --json")
-        .env_remove("TS_API_CLIENT_ID")
-        .env_remove("TS_API_CLIENT_SECRET")
-        .read()
-        .context("failed to list boat sandboxes")?;
+    let output = read_boat_json(
+        cmd!(sh, "boat list --all --json")
+            .env_remove("TS_API_CLIENT_ID")
+            .env_remove("TS_API_CLIENT_SECRET"),
+    )
+    .context("failed to list boat sandboxes")?;
     let page = parse_sandbox_page(&output)?;
     let total = page.sandboxes.len();
     let owned = owned_workers_from(page);
@@ -476,9 +477,159 @@ pub(crate) fn owned_workers(sh: &Shell) -> anyhow::Result<OwnedWorkers> {
     Ok(owned)
 }
 
+// ── Running boat with --json ─────────────────────────────────────────────
+
+/// One line of boat's `--json` output, reduced to what identifies a failure.
+/// A failing call prints a line such as `{"event":"error","error":"not
+/// signed in, ...","code":"unauthorized","status":401}`.
+#[derive(Deserialize)]
+struct ErrorEvent {
+    event: String,
+    error: Option<String>,
+}
+
+/// Run a `boat ... --json` command and return its stdout, the way xshell's
+/// `read` does, except that a failure carries boat's own error message.
+///
+/// This helper exists because boat writes its errors to stdout when given
+/// `--json`, not to stderr. A plain `read` captures stdout and discards it
+/// when the exit status is non-zero, so a signed-out `boat` used to fail
+/// with only a non-zero exit code and no hint to run `boat login`. SPEC.md
+/// promises that kd passes boat's own error through.
+///
+/// stderr stays inherited, as it is under `read`, so anything boat prints
+/// there still reaches the terminal as it happens. The command is not
+/// echoed, also as under `read`.
+///
+/// Only the program, arguments, cwd and environment carry over from `cmd`:
+/// the conversion to `std::process::Command` drops xshell-level settings
+/// such as `.stdin(..)` contents, `ignore_status` and `quiet`. Stdin is
+/// always null.
+pub(crate) fn read_boat_json(cmd: xshell::Cmd<'_>) -> anyhow::Result<String> {
+    let display = cmd.to_string();
+    let mut command = std::process::Command::from(cmd);
+    let output = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .with_context(|| format!("failed to run `{display}`"))?;
+    if !output.status.success() {
+        // Lossy on this path only: a failure report should keep the exit
+        // status and whatever text is readable rather than be replaced by
+        // a UTF-8 complaint.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = boat_error_message(&stdout).or_else(|| last_nonempty_line(&stdout));
+        match detail {
+            Some(detail) => bail!("`{display}` failed ({}): {detail}", output.status),
+            None => bail!("`{display}` failed ({})", output.status),
+        }
+    }
+    String::from_utf8(output.stdout)
+        .with_context(|| format!("`{display}` printed non-UTF-8 output"))
+}
+
+/// The last non-blank line of `stdout`, trimmed: the fallback detail for a
+/// failure without a recognizable error event.
+///
+/// Only one line, so that a boat that fails after printing a full listing
+/// page or a run of progress events does not paste all of it into the
+/// error. Whatever boat said last is the likeliest to explain the failure.
+fn last_nonempty_line(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+/// The message of the last `error` event in boat's `--json` output, if any.
+///
+/// The last one wins because `boat new --json` streams progress events
+/// before it fails, and the error that ended the run comes last. Lines that
+/// are not JSON, or not error events, are skipped rather than treated as a
+/// parse failure: this only decorates an error kd is already reporting.
+fn boat_error_message(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<ErrorEvent>(line).ok())
+        .filter(|event| event.event == "error")
+        .filter_map(|event| event.error)
+        .next_back()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── boat errors ──────────────────────────────────────────────────────
+
+    /// The signed-out case that motivated `read_boat_json`: boat's message,
+    /// which tells the user to run `boat login`, must be recovered from the
+    /// line boat CLI 1.0.97 printed on stdout when signed out.
+    #[test]
+    fn boat_error_message_extracts_signed_out_error() {
+        let stdout = r#"{"code":"unauthorized","error":"not signed in, or your session expired. run `boat login`","event":"error","status":401}"#;
+        assert_eq!(
+            boat_error_message(stdout).as_deref(),
+            Some("not signed in, or your session expired. run `boat login`")
+        );
+    }
+
+    /// Progress events before the failure, and stray non-JSON lines, must
+    /// not hide the error; with several errors the final one is reported.
+    #[test]
+    fn boat_error_message_takes_last_error_among_other_lines() {
+        let stdout = "{\"event\":\"creating\",\"id\":\"bx_a\"}\nnot json\n\
+                      {\"event\":\"error\",\"error\":\"first\"}\n\
+                      {\"event\":\"error\",\"error\":\"second\"}\n";
+        assert_eq!(boat_error_message(stdout).as_deref(), Some("second"));
+    }
+
+    /// Output without an error event yields nothing, so the caller falls
+    /// back to the raw stdout instead of inventing a message.
+    #[test]
+    fn boat_error_message_is_none_without_error_event() {
+        assert_eq!(boat_error_message(r#"{"event":"ready","id":"bx_a"}"#), None);
+        assert_eq!(boat_error_message(""), None);
+    }
+
+    /// End to end through a real child process: a failing command's error
+    /// event must appear in the returned error, and a succeeding one's
+    /// stdout must be returned. `sh` stands in for boat so the test needs
+    /// neither the boat CLI nor a network.
+    #[test]
+    fn read_boat_json_surfaces_error_and_returns_stdout() {
+        let sh = Shell::new().unwrap();
+        let failing = r#"echo '{"event":"error","error":"run `boat login`"}'; exit 1"#;
+        let err = read_boat_json(cmd!(sh, "sh -c {failing}")).unwrap_err();
+        assert!(format!("{err:#}").contains("run `boat login`"), "{err:#}");
+
+        let ok = read_boat_json(cmd!(sh, "sh -c 'echo hello'")).unwrap();
+        assert_eq!(ok.trim(), "hello");
+    }
+
+    /// Without an error event, the failure must still say something useful:
+    /// the last line boat printed if there is one (and only that line, so a
+    /// full listing is never pasted into the error), else the exit status.
+    #[test]
+    fn read_boat_json_falls_back_to_last_line_then_status() {
+        let sh = Shell::new().unwrap();
+        let noisy = "echo '{\"sandboxes\":[]}'; echo 'boat crashed'; echo; exit 2";
+        let msg = format!(
+            "{:#}",
+            read_boat_json(cmd!(sh, "sh -c {noisy}")).unwrap_err()
+        );
+        // The message also quotes the command, which here contains the
+        // listing text, so check what follows the status instead.
+        assert!(msg.ends_with("(exit status: 2): boat crashed"), "{msg}");
+
+        let msg = format!(
+            "{:#}",
+            read_boat_json(cmd!(sh, "sh -c 'exit 3'")).unwrap_err()
+        );
+        assert!(msg.contains('3'), "{msg}");
+    }
 
     /// A bare name and its prefixed form must name the same worker, which is
     /// what lets `destroy foo` find `boatworker-foo`.
