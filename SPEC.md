@@ -986,3 +986,21 @@ Terms used below:
 - Not in scope: triggering the reinstall through a provider API, Hermes version pinning or same-version restore, archive
   retention, deleting Tailscale devices, migrating anything beyond the Hermes archive and the OpenCode and Muse auth
   files, logging router accounts in, backing up router state.
+
+## kd nomac
+
+Put the NoMac API key in `~/.config/kd/nomac.key`. No vendor tools are needed. [NoMac](https://nomac.app/docs/api)
+charges for ready time, including gaps between commands.
+
+- `kd nomac start` starts a disposable Mac without attaching a persistent drive. By default NoMac stops it after
+  `--max-duration 60m` or `--idle-timeout 10m`. Use `--spend-cap-cents` for a per-session dollar limit expressed in
+  cents. Once ready, stdout contains just the session ID. Save it for later commands. If the wait is interrupted,
+  recover the ID from stderr or `kd nomac list`. Starting again requests another Mac.
+- For tests of first-launch behavior, use `--ask-prompts --gatekeeper on`. For unattended tests, use e.g.
+  `--permission com.example.App=accessibility,automation` or `--permission com.example.App=all`, once per bundle. These
+  settings apply only to this Mac.
+- `kd nomac list` shows elapsed and billable time for sessions across the account. `kd nomac status ID` inspects one
+  session.
+- `kd nomac stop ID` destroys the Mac and waits for confirmed cleanup. Retrieve results first. If NoMac requires
+  confirmation because another key used the Mac, kd reports the conflict and leaves the decision to the operator.
+- All four commands accept `--json` for a session summary (an array for `list`).

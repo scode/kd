@@ -834,3 +834,11 @@ component, not the phase ordering or the complete bootstrap. Record which level 
   body is left to the agent.
 - Tailscale enrollment was exercised on a scratch target. That does not validate Hermes backup/import, service startup,
   or a complete move and move-back cycle. Keep verification claims specific to the flow actually tested.
+
+## kd nomac
+
+- Send `access.drive = "none"` explicitly. Omitting it lets the server attach account storage to a test Mac.
+- The session ID is the recovery handle. Announce it on stderr before the first long poll, and never infer a target from
+  the last session in a shared checkout or account.
+- Project session responses onto known summary fields even for `--json`. A provider adding credentials to a response
+  must not silently put those credentials in command output.
