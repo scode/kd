@@ -2,6 +2,7 @@
 //! addresses its session explicitly, so agents can share a checkout.
 
 mod api;
+mod desktop;
 mod jobs;
 mod lifecycle;
 
@@ -9,6 +10,10 @@ use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// Save the desktop as a JPEG
+    Screenshot(desktop::ScreenshotArgs),
+    /// Send mouse or keyboard input
+    Input(desktop::InputArgs),
     /// Run a foreground job and return its exit code
     Exec(jobs::ExecArgs),
     /// Start a fresh Mac without a persistent drive and print its ID once ready
@@ -30,6 +35,8 @@ impl Commands {
     pub fn run(self) -> anyhow::Result<()> {
         let api = api::Api::new()?;
         match self {
+            Self::Screenshot(args) => desktop::screenshot(&api, args),
+            Self::Input(args) => desktop::input(&api, args),
             Self::Exec(args) => jobs::run(&api, args),
             Self::Start(args) => lifecycle::start(&api, args),
             Self::List { json } => lifecycle::list(&api, json),

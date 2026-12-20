@@ -75,6 +75,12 @@ impl Api {
         self.request(Method::GET, path, None, None)
     }
 
+    /// No blind retries here. An input event could already have reached the
+    /// desktop when the connection drops.
+    pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        self.request(Method::POST, path, Some(body), None)
+    }
+
     pub(super) fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None, None)
     }
@@ -243,13 +249,8 @@ mod tests {
             "502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
             "200 OK\r\nContent-Length: 2\r\n\r\n{}",
         ]);
-        api.request(
-            Method::POST,
-            "/mac/sessions/example/input",
-            Some(&json!({})),
-            None,
-        )
-        .unwrap_err();
+        api.post("/mac/sessions/example/input", &json!({}))
+            .unwrap_err();
         api.get("/mac/sessions/example").unwrap();
         assert!(worker.join().unwrap()[1].starts_with("GET "));
     }

@@ -1014,3 +1014,12 @@ the service limits a job to one hour.
 After the job ends, kd writes its retained stdout and stderr separately and returns the remote exit code. The service
 keeps up to 8 MiB and a 64 KiB tail per stream when it discards output. kd reports missing output on stderr. For
 complete large logs, redirect to a file on the Mac. A timeout or an API failure is a kd error.
+
+### Desktop
+
+`kd nomac screenshot ID FILE` saves the Mac desktop as a JPEG. A successful capture replaces the local file. Use
+coordinates from that image at its original size for `kd nomac input ID click X Y`.
+
+`kd nomac input ID type 'some text'` types into the focused control. Use `type -- '-example'` for text starting with a
+dash. `kd nomac input ID key cmd+a` sends a key chord. A failed input command can mean the reply was lost after the Mac
+received the action. Check a fresh screenshot before repeating it.
