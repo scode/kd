@@ -1,0 +1,89 @@
+# Use NoMac with kd
+
+`kd nomac` gives you a disposable Mac. You can inspect the macOS environment, run a build, move files between machines,
+or interact with the desktop. Run `kd nomac instructions` to read this guide offline. Use `kd nomac COMMAND --help` for
+the options on any command.
+
+## Before you start
+
+- kd reads the [NoMac API key](https://nomac.app/docs/api) from `~/.config/kd/nomac.key`. Keep it private
+  (`chmod 600 ~/.config/kd/nomac.key`). Never print the key or copy it to the Mac. No NoMac software is needed.
+- A ready Mac costs money even between commands. Use `kd nomac start` with its defaults (one hour maximum, ten minutes
+  idle) and stop the Mac when you're done. Only override the defaults or add a spending cap if the user or task
+  specifies a limit.
+- Plan to retrieve anything you want to keep. kd starts each Mac without a persistent drive. Stopping it destroys its
+  files.
+
+## Run one command on a fresh Mac
+
+This Bash example prints the macOS version. The subshell stops the Mac on exit, including when the command fails.
+
+```sh
+(
+  mac=$(kd nomac start) || exit 1
+  trap 'kd nomac stop "$mac" >&2 || exit 1' EXIT
+  kd nomac exec "$mac" -- sw_vers
+)
+```
+
+## Work across multiple commands
+
+To keep the Mac running between shell calls, start it separately. Start waits until the Mac is ready and prints the
+session ID on stdout. Save it in your task notes and substitute it for `ID` below. There is no implicit current Mac.
+
+```sh
+kd nomac start
+kd nomac status ID --json
+kd nomac exec ID -- uname -m
+```
+
+Use `kd nomac start --help` before provisioning if you need per-app permissions, normal macOS prompts or Gatekeeper
+settings. For scripts, `start`, `list`, `status` and `stop` all accept `--json`.
+
+### Run commands and transfer files
+
+Exec passes arguments literally after `--`. For shell syntax, invoke a shell on the Mac, e.g.
+`kd nomac exec ID -- sh -c 'pwd && ls'`. Each invocation runs a separate job. Use `--cwd` and `--env NAME=VALUE` to set
+its working directory and environment.
+
+For example, to build a project with an executable `build.sh` that writes to `dist`, run these steps on the same Mac.
+Confirm the files can be uploaded first. Push includes hidden files. Check for secrets and symlinks. Each `--exclude`
+skips one exact name at every depth. Exclude symlinks or replace them with the intended files.
+
+```sh
+kd nomac push ID ./project project --exclude .git --exclude target
+kd nomac exec ID --cwd project -- ./build.sh
+kd nomac pull ID project/dist ./mac-build
+```
+
+Push and pull work with individual files and directories. Use a fresh remote destination to avoid overwriting files.
+Pull needs a new local path with an existing parent.
+
+Exec returns the remote exit code and prints output after the job finishes. Check stderr for kd errors or missing
+output. Write large logs to a remote file and pull it. Even a failed command can leave useful logs and artifacts.
+
+### Optional desktop app test
+
+For a built app bundle, run `kd nomac exec ID --cwd project -- open ./Example.app` and wait for its window to appear.
+Run these commands one at a time. Inspect the first JPEG at its original size and replace the example coordinates with
+the target's pixel coordinates.
+
+```sh
+kd nomac screenshot ID before.jpg
+kd nomac input ID click 620 290
+kd nomac input ID key cmd+a
+kd nomac input ID type 'desktop test'
+kd nomac screenshot ID after.jpg
+```
+
+Inspect the result. If an input request fails, take a fresh screenshot before retrying. The Mac may already have
+received the click or keystroke.
+
+## Stop the Mac and confirm cleanup
+
+Retrieve your files while the Mac is ready, then run `kd nomac stop ID --json`. Check that `cleanup_confirmed` is true.
+If the shell dies or cleanup fails, check `kd nomac status ID --json`. Report the ID and any unconfirmed cleanup or
+conflict to the operator.
+
+If start loses its reply, check stderr and `kd nomac list --json` before starting again. A second start requests another
+billable Mac. The account may include other agents' sessions. Only stop a session you can identify as yours.
