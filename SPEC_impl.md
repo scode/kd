@@ -848,3 +848,9 @@ component, not the phase ordering or the complete bootstrap. Record which level 
 Follow the original job ID through long polls. Never submit a second job to recover expired output. The inline 64 KiB
 previews can lose bytes at UTF-8 boundaries, and a polled reply can omit the previews altogether. For each incomplete or
 lossy stream read the base64 output from cursor zero, without also printing the preview.
+
+### Desktop input
+
+NoMac input has no idempotency key. A second click may hit a different control if the first click changed the screen.
+Send the request once even on a transient failure. Capture screenshots separately so the caller can wait for the UI to
+settle.
