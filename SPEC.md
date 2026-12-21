@@ -1041,3 +1041,11 @@ information.
 
 NoMac transfer links support up to 2 GiB per transfer. Directory uploads must fit including tar headers. Directory
 downloads must fit both compressed and unpacked. Allow local temporary space for the archive.
+
+### NoMac drives
+
+`kd nomac drives` lists account drives, usage and capacity in bytes, attached session, version, save activity and
+expiration. Use `--json` for an array of summaries. Drives can belong to other users of the account.
+
+`kd nomac drive delete NAME` clears one drive by its current name. Verify the name first. Deletion is destructive. NoMac
+refuses deletion while a Mac is using the drive. A new named drive created under the same name starts empty.
