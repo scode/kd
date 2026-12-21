@@ -11,8 +11,18 @@ the options on any command.
 - A ready Mac costs money even between commands. Use `kd nomac start` with its defaults (one hour maximum, ten minutes
   idle) and stop the Mac when you're done. Only override the defaults or add a spending cap if the user or task
   specifies a limit.
-- Plan to retrieve anything you want to keep. kd starts each Mac without a persistent drive. Stopping it destroys its
-  files.
+- Plain start attaches no drive. Pull results before stopping the Mac. Only files under an attached `~/drive` persist.
+
+## Keep tools across Macs
+
+`kd nomac start --drive project-base` creates an empty drive on first use. Reopen the same name to update it. Use push
+or exec to install under `$HOME/drive`. System installs and shell settings don't carry over. Never put secrets on a
+template, even temporarily. Wait for `kd nomac stop ID` to finish saving before reuse.
+
+- Keep reusable tools, dependencies and small expensive caches on the 20 GB drive. Aim for under 10 GB for faster cold
+  starts. Drives expire after 30 days of inactivity. Check usage with `kd nomac drives`.
+- Use the much larger local disk for checkouts, bulky build outputs and scratch files. One fresh Mac without a drive had
+  about 119 GB total and 72 GB free (67 GiB). Space varies. Check `kd nomac exec ID -- df -h /System/Volumes/Data`.
 
 ## Run one command on a fresh Mac
 
@@ -82,8 +92,9 @@ received the click or keystroke.
 ## Stop the Mac and confirm cleanup
 
 Retrieve your files while the Mac is ready, then run `kd nomac stop ID --json`. Check that `cleanup_confirmed` is true.
-If the shell dies or cleanup fails, check `kd nomac status ID --json`. Report the ID and any unconfirmed cleanup or
-conflict to the operator.
+If stop is interrupted, check `kd nomac status ID --json`. Cleanup can finish before a drive saves. Before reuse, verify
+`drive.state` is `saved` and `drive.saved_version` exceeds `drive.base_version`. Report any cleanup conflict or
+unconfirmed save separately with the session ID and drive name.
 
 If start loses its reply, check stderr and `kd nomac list --json` before starting again. A second start requests another
 billable Mac. The account may include other agents' sessions. Only stop a session you can identify as yours.

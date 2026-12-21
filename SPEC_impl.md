@@ -837,7 +837,10 @@ component, not the phase ordering or the complete bootstrap. Record which level 
 
 ## kd nomac
 
-- Send `access.drive = "none"` explicitly. Omitting it lets the server attach account storage to a test Mac.
+- Plain start sends `access.drive = "none"` explicitly. Omitting it lets the server attach account storage. For
+  `--drive`, send the name and check that the ready session actually mounted it.
+- Cleanup and drive saving can finish separately. Require the stopped session's own `saved` state and a saved version
+  newer than its base. An account-wide version could come from another Mac. Bound both waits together.
 - The session ID is the recovery handle. Announce it on stderr before the first long poll, and never infer a target from
   the last session in a shared checkout or account.
 - Project session responses onto known summary fields even for `--json`. A provider adding credentials to a response

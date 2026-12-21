@@ -33,7 +33,7 @@ pub enum Commands {
     Input(desktop::InputArgs),
     /// Run a foreground job and return its exit code
     Exec(jobs::ExecArgs),
-    /// Start a fresh Mac without a persistent drive and print its ID once ready
+    /// Start a fresh Mac (no drive by default) and print its ID once ready
     Start(lifecycle::Start),
     /// Show sessions on the account, including those started by other clients
     List {
@@ -43,7 +43,7 @@ pub enum Commands {
     },
     /// Inspect a single session
     Status(lifecycle::Target),
-    /// Destroy a Mac and wait for confirmed cleanup. Download results first
+    /// Destroy a Mac and wait for cleanup and any attached drive's save
     Stop(lifecycle::Target),
 }
 
