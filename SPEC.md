@@ -1004,3 +1004,13 @@ charges for ready time, including gaps between commands.
 - `kd nomac stop ID` destroys the Mac and waits for confirmed cleanup. Retrieve results first. If NoMac requires
   confirmation because another key used the Mac, kd reports the conflict and leaves the decision to the operator.
 - All four commands accept `--json` for a session summary (an array for `list`).
+
+### kd nomac exec
+
+`kd nomac exec ID [--cwd DIR] [--env NAME=VALUE]... [--timeout 10m] -- COMMAND [ARG]...` runs one foreground job. The
+Mac receives each argument literally. Use an explicit shell for shell syntax. The default timeout is five minutes, and
+the service limits a job to one hour.
+
+After the job ends, kd writes its retained stdout and stderr separately and returns the remote exit code. The service
+keeps up to 8 MiB and a 64 KiB tail per stream when it discards output. kd reports missing output on stderr. For
+complete large logs, redirect to a file on the Mac. A timeout or an API failure is a kd error.

@@ -842,3 +842,9 @@ component, not the phase ordering or the complete bootstrap. Record which level 
   the last session in a shared checkout or account.
 - Project session responses onto known summary fields even for `--json`. A provider adding credentials to a response
   must not silently put those credentials in command output.
+
+### kd nomac exec
+
+Follow the original job ID through long polls. Never submit a second job to recover expired output. The inline 64 KiB
+previews can lose bytes at UTF-8 boundaries, and a polled reply can omit the previews altogether. For each incomplete or
+lossy stream read the base64 output from cursor zero, without also printing the preview.

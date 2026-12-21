@@ -2,12 +2,15 @@
 //! addresses its session explicitly, so agents can share a checkout.
 
 mod api;
+mod jobs;
 mod lifecycle;
 
 use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// Run a foreground job and return its exit code
+    Exec(jobs::ExecArgs),
     /// Start a fresh Mac without a persistent drive and print its ID once ready
     Start(lifecycle::Start),
     /// Show sessions on the account, including those started by other clients
@@ -27,6 +30,7 @@ impl Commands {
     pub fn run(self) -> anyhow::Result<()> {
         let api = api::Api::new()?;
         match self {
+            Self::Exec(args) => jobs::run(&api, args),
             Self::Start(args) => lifecycle::start(&api, args),
             Self::List { json } => lifecycle::list(&api, json),
             Self::Status(args) => lifecycle::status(&api, args),
