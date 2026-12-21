@@ -5,6 +5,7 @@ pub mod cargo;
 pub mod cli_proxy_api;
 pub mod devbox;
 pub mod gh;
+pub mod nomac;
 pub mod tlworker;
 pub mod ubiworker;
 pub mod worker_bootstrap;
@@ -39,6 +40,11 @@ pub enum Commands {
         #[command(subcommand)]
         cmd: gh::Commands,
     },
+    /// Run desktop tests on disposable NoMac Macs
+    Nomac {
+        #[command(subcommand)]
+        cmd: nomac::Commands,
+    },
     /// Tensorlake worker sandbox commands
     Tlworker {
         #[command(subcommand)]
@@ -64,6 +70,7 @@ impl Commands {
             Commands::CliProxyApi { cmd } => cmd.run(),
             Commands::Devbox { cmd } => cmd.run(),
             Commands::Gh { cmd } => cmd.run(),
+            Commands::Nomac { cmd } => cmd.run(),
             Commands::Tlworker { cmd } => cmd.run(),
             Commands::Ubiworker { cmd } => cmd.run(),
             Commands::Yt { cmd } => cmd.run(),
@@ -108,6 +115,19 @@ mod tests {
 
     fn parses(args: &[&str]) -> bool {
         TestCli::try_parse_from(args).is_ok()
+    }
+
+    /// Recovery and destruction both need an explicit session. A second
+    /// agent starting another Mac must never change which Mac we stop.
+    #[test]
+    fn nomac_requires_a_target_for_existing_sessions() {
+        for verb in ["start", "list"] {
+            assert!(parses(&["kd", "nomac", verb, "--json"]));
+        }
+        for verb in ["status", "stop"] {
+            assert!(!parses(&["kd", "nomac", verb]));
+            assert!(parses(&["kd", "nomac", verb, "mac-1", "--json"]));
+        }
     }
 
     /// Parse `args` as a `kd ubiworker ssh ...` invocation and return the

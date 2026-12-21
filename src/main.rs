@@ -45,11 +45,18 @@ fn main() -> anyhow::Result<()> {
     // Log to stderr so stdout remains clean for machine-readable output.
     // Color only on a terminal: under systemd (`monitor run`) stderr goes
     // to the journal, where escape codes show up as literal noise.
-    tracing_subscriber::fmt()
-        .with_max_level(level)
+    let subscriber = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .init();
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()));
+    if matches!(cli.command, cmd::Commands::Nomac { .. }) {
+        // NoMac uses credentials in URLs as well as headers. Even with -vv, only
+        // kd's own diagnostics may reach stderr. Transport traces can include both.
+        subscriber
+            .with_env_filter(tracing_subscriber::EnvFilter::new(format!("kd={level}")))
+            .init();
+    } else {
+        subscriber.with_max_level(level).init();
+    }
 
     cli.command.run()
 }
