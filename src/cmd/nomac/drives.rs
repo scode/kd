@@ -63,9 +63,9 @@ struct Drive {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Source {
-    name: String,
-    version: u64,
+pub(super) struct Source {
+    pub(super) name: String,
+    pub(super) version: u64,
 }
 
 #[derive(Deserialize, Serialize)]

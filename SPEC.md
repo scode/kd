@@ -1002,6 +1002,9 @@ charges for ready time, including gaps between commands.
 - `kd nomac start --drive NAME` mounts a writable 20 GB drive at `~/drive`, creating it empty on first use. A busy drive
   is an error. Session summaries include the attached drive name (`drive.name` in JSON). Stop waits for this Mac's save
   before reporting success. Files elsewhere on the Mac are lost. Drives expire after 30 days of inactivity.
+- `kd nomac start --from NAME` mounts an independent copy of the last completed save. It cannot be combined with
+  `--drive`. A missing or unverified copy is an error. Stop preserves the copy. To free it, get the task's `drive.name`
+  from status, stop the Mac and run `kd nomac drive delete COPY_NAME`. Never delete the source.
 - For tests of first-launch behavior, use `--ask-prompts --gatekeeper on`. For unattended tests, use e.g.
   `--permission com.example.App=accessibility,automation` or `--permission com.example.App=all`, once per bundle. These
   settings apply only to this Mac.

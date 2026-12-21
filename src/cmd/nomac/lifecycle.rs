@@ -26,6 +26,9 @@ pub struct Start {
     /// Mount a writable drive at ~/drive, creating it if absent
     #[arg(long, value_name="NAME", value_parser=drives::name)]
     drive: Option<String>,
+    /// Copy the last save of NAME. Delete the copy separately after stop
+    #[arg(long, value_name="NAME", conflicts_with="drive", value_parser=drives::name)]
+    from: Option<String>,
     /// Maximum session duration (e.g. 30m or 2h)
     #[arg(long, default_value="60m", value_parser=duration_seconds)]
     max_duration: u32,
@@ -53,8 +56,14 @@ impl Start {
     /// Omitting the drive attaches account storage. A disposable test
     /// must explicitly opt out or it can modify another run's files.
     fn body(&self) -> Result<Value> {
+        // drive_from selects a new drive by itself. Sending "none" as
+        // well would ask the service for two incompatible storage modes.
+        let access = match &self.from {
+            Some(name) => json!({"drive_from":name}),
+            None => json!({"drive":self.drive.as_deref().unwrap_or("none")}),
+        };
         let mut body = json!({
-            "access":{"drive":self.drive.as_deref().unwrap_or("none")},
+            "access":access,
             "limits":{"max_duration_seconds": self.max_duration, "idle_timeout_seconds": self.idle_timeout}
         });
         if let Some(cents) = self.spend_cap_cents {
@@ -89,6 +98,22 @@ impl Start {
 
     /// A ready Mac alone doesn't prove that setup will survive shutdown.
     fn check_mount(&self, session: &Session) -> Result<()> {
+        if let Some(source) = &self.from {
+            // Never hand a caller the source itself or a blank replacement.
+            // Each drive numbers its own saves. A copy of version 2 can
+            // start at version 1 on the new drive.
+            ensure!(
+                session.drive.as_ref().is_some_and(|d| d.state == "mounted"
+                    && d.name != *source
+                    && drives::name(&d.name).is_ok()
+                    && d.base_version.is_some_and(|version| version > 0)
+                    && d.copied_from
+                        .as_ref()
+                        .is_some_and(|s| s.name == *source && s.version > 0)),
+                "could not verify a copy of {source}, check kd nomac status {} and stop the Mac",
+                session.id
+            );
+        }
         if let Some(name) = &self.drive {
             ensure!(
                 session
@@ -126,6 +151,7 @@ struct SessionDrive {
     state: String,
     base_version: Option<u64>,
     saved_version: Option<u64>,
+    copied_from: Option<drives::Source>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -480,6 +506,75 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    /// Only a separate drive with the requested saved contents is usable.
+    /// Preserve the other access controls when switching storage modes.
+    #[test]
+    fn require_distinct_copy() {
+        assert!(Cli::try_parse_from(["start", "--drive", "a", "--from", "b"]).is_err());
+        assert!(Cli::try_parse_from(["start", "--from", "none"]).is_err());
+        let args = Cli::parse_from(["start", "--from", "project", "--gatekeeper", "on"]).start;
+        assert_eq!(
+            args.body().unwrap()["access"],
+            json!({"drive_from":"project","gatekeeper":"on"})
+        );
+        let mut value = attached("mounted", None);
+        let check = |v: &Value| args.check_mount(&Session::read(v.clone(), "mac-1").unwrap());
+        assert!(check(&value).is_err());
+        value["session"]["drive"]["copied_from"] = json!({"name":"project","version":2});
+        check(&value).unwrap();
+        value["session"]["drive"]["name"] = json!("project");
+        assert!(check(&value).is_err());
+        value["session"]["drive"]["name"] = json!("drive-2");
+        value["session"]["drive"]["base_version"] = json!(0);
+        assert!(check(&value).is_err());
+    }
+
+    /// A missing template must never trigger a fallback to an empty Mac.
+    #[test]
+    fn missing_source_is_fatal() {
+        let (api, worker) = api::tests::serve(|_| {
+            vec![
+            b"404 Not Found\r\nConnection: close\r\n\r\n{\"error\":{\"code\":\"drive_not_found\"}}".to_vec()
+        ]
+        });
+        let args = Cli::parse_from(["start", "--from", "project"]).start;
+        assert!(
+            start(&api, args)
+                .unwrap_err()
+                .to_string()
+                .contains("drive_not_found")
+        );
+        assert!(worker.join().unwrap()[0].contains("drive_from"));
+    }
+
+    /// Ancestry doesn't grant deletion rights. Even a provider-named
+    /// copy could have been reopened or its name reused by another client.
+    #[test]
+    fn stop_never_deletes_storage() {
+        let mut copy = attached("saved", Some(2));
+        copy["session"]["drive"]["name"] = json!("drive-2");
+        copy["session"]["drive"]["copied_from"] = json!({"name":"project","version":1});
+        for value in [reply("stopped", true), attached("saved", Some(2)), copy] {
+            let (api, worker) = api::tests::serve(|_| {
+                vec![
+                    b"200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec(),
+                    format!("200 OK\r\nConnection: close\r\n\r\n{value}").into_bytes(),
+                ]
+            });
+            stop(
+                &api,
+                Target {
+                    id: "mac-1".into(),
+                    json: true,
+                },
+            )
+            .unwrap();
+            let requests = worker.join().unwrap();
+            assert!(requests[0].starts_with("DELETE /mac/sessions/mac-1 HTTP/"));
+            assert!(requests[1].starts_with("GET /mac/sessions/mac-1?wait=30 HTTP/"));
+        }
     }
 
     /// An occupied drive is a hard error. Retrying without the drive
