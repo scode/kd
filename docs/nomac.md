@@ -24,6 +24,29 @@ template, even temporarily. Wait for `kd nomac stop ID` to finish saving before 
 - Use the much larger local disk for checkouts, bulky build outputs and scratch files. One fresh Mac without a drive had
   about 119 GB total and 72 GB free (67 GiB). Space varies. Check `kd nomac exec ID -- df -h /System/Volumes/Data`.
 
+### Use a drive as a project template
+
+Here `setup.sh` installs the project tool into the directory you pass. Use the IDs printed by start for `BASE_ID` and
+`TASK_ID`. The remote shell expands `$HOME` on the Mac. Start the task only after setup and save succeed. Even on
+failure, stop each Mac you started and delete the verified task copy after confirmed stop.
+
+```sh
+kd nomac start --drive project-base
+kd nomac push BASE_ID ./setup.sh setup.sh
+kd nomac exec BASE_ID -- sh -c 'sh setup.sh "$HOME/drive"'
+kd nomac stop BASE_ID
+
+kd nomac start --from project-base
+kd nomac status TASK_ID --json
+kd nomac exec TASK_ID -- sh -c '"$HOME/drive/bin/tool" --version'
+kd nomac stop TASK_ID
+kd nomac drive delete COPY_NAME
+```
+
+`--from` makes an independent copy of the last completed save. **Stop destroys the Mac but leaves the task copy.** To
+free it, use the task's `drive.name` from status as `COPY_NAME`. Verify the name in `kd nomac drives` before deleting.
+Never pass the template name. Deletion clears the drive. Reopening that name creates an empty drive.
+
 ## Run one command on a fresh Mac
 
 This Bash example prints the macOS version. The subshell stops the Mac on exit, including when the command fails.

@@ -839,6 +839,9 @@ component, not the phase ordering or the complete bootstrap. Record which level 
 
 - Plain start sends `access.drive = "none"` explicitly. Omitting it lets the server attach account storage. For
   `--drive`, send the name and check that the ready session actually mounted it.
+- Send `access.drive_from` without `access.drive` for copies. Verify a distinct mount and the source name and version in
+  the session. Stop never deletes drives. Copy ancestry doesn't tell us whether another client intends to keep the
+  drive, and deletion by name can't guard against reuse. Keep deletion explicit and stateless.
 - Cleanup and drive saving can finish separately. Require the stopped session's own `saved` state and a saved version
   newer than its base. An account-wide version could come from another Mac. Bound both waits together.
 - The session ID is the recovery handle. Announce it on stderr before the first long poll, and never infer a target from
