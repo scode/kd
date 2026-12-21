@@ -864,3 +864,8 @@ anonymous HTTPS client and keep URLs out of errors, including transport error ch
 NoMac names a folder download after the folder with an extra `.zip` suffix. Check against the requested basename so a
 regular ZIP file survives a pull unchanged. Extract into private staging without links. Never let a job choose a path
 outside the download tree or supply privileged file modes.
+
+### Drive management
+
+The drive name in DELETE is a single path segment. Reject URL syntax and the special selectors `account` and `none`.
+Send DELETE once. A lost reply can mean the name is already free for a different drive.

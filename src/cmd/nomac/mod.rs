@@ -1,8 +1,9 @@
-//! Disposable Macs on NoMac. Every command after provisioning
-//! addresses its session explicitly, so agents can share a checkout.
+//! NoMac sessions and drives. Every destructive command names its
+//! target explicitly, so agents can share a checkout.
 
 mod api;
 mod desktop;
+mod drives;
 mod files;
 mod jobs;
 mod lifecycle;
@@ -13,6 +14,15 @@ use clap::Subcommand;
 pub enum Commands {
     /// Print the offline guide to using NoMac with kd
     Instructions,
+    /// List account drives, including copies left by stopped Macs
+    Drives {
+        /// Print an array of drive summaries
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage one drive by name
+    #[command(subcommand)]
+    Drive(drives::Command),
     /// Upload a file or a directory tree
     Push(files::PushArgs),
     /// Download to a new local path
@@ -45,6 +55,8 @@ impl Commands {
                 print!("{}", include_str!("../../../docs/nomac.md"));
                 Ok(())
             }
+            Self::Drives { json } => drives::list(&api::Api::new()?, json),
+            Self::Drive(command) => command.run(&api::Api::new()?),
             Self::Push(args) => files::push(&api::Api::new()?, args),
             Self::Pull(args) => files::pull(&api::Api::new()?, args),
             Self::Screenshot(args) => desktop::screenshot(&api::Api::new()?, args),
