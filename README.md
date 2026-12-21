@@ -193,6 +193,12 @@ kd cli-proxy-api overview --recent
 kd cli-proxy-api overview --privacy   # "Account 1" instead of emails
 ```
 
+## Use NoMac with kd
+
+Run `kd nomac instructions` for the [NoMac guide](docs/nomac.md). It covers starting and stopping a Mac, running
+commands, transferring files and interacting with the desktop. The guide works offline without an API key. See the
+[command details](SPEC.md#kd-nomac) for permissions, timeouts and transfer limits.
+
 ## Development environments and stateful instances
 
 Configure a fresh Ubuntu machine over SSH, optionally restoring a named instance's backup. A disposable environment

@@ -989,6 +989,9 @@ Terms used below:
 
 ## kd nomac
 
+`kd nomac instructions` prints the bundled Markdown runbook to stdout. It requires no checkout, credentials or network
+access and never starts a session.
+
 Put the NoMac API key in `~/.config/kd/nomac.key`. No vendor tools are needed. [NoMac](https://nomac.app/docs/api)
 charges for ready time, including gaps between commands.
 
@@ -1023,3 +1026,18 @@ coordinates from that image at its original size for `kd nomac input ID click X 
 `kd nomac input ID type 'some text'` types into the focused control. Use `type -- '-example'` for text starting with a
 dash. `kd nomac input ID key cmd+a` sends a key chord. A failed input command can mean the reply was lost after the Mac
 received the action. Check a fresh screenshot before repeating it.
+
+### File transfers
+
+`kd nomac push ID LOCAL REMOTE` uploads a file or the contents of a directory to the named path on the Mac. Use a fresh
+remote destination. Existing files may be overwritten, and a push doesn't promise to remove stale files. To omit files
+and entire subtrees by exact name at any depth, use e.g. `--exclude .git --exclude target`. Exclude symlinks and special
+files. Regular file uploads carry the executable flag.
+
+`kd nomac pull ID REMOTE LOCAL` downloads a file or directory to a new local path with an existing parent. Use a named
+remote path, e.g. `results`. A directory lands directly at LOCAL. Downloads reject archive symlinks. Directory downloads
+restore executable files where the archive provides Unix permissions. Individual file downloads carry no mode
+information.
+
+NoMac transfer links support up to 2 GiB per transfer. Directory uploads must fit including tar headers. Directory
+downloads must fit both compressed and unpacked. Allow local temporary space for the archive.

@@ -854,3 +854,13 @@ lossy stream read the base64 output from cursor zero, without also printing the 
 NoMac input has no idempotency key. A second click may hit a different control if the first click changed the screen.
 Send the request once even on a transient failure. Capture screenshots separately so the caller can wait for the UI to
 settle.
+
+### Transfer links
+
+Only creation of a NoMac transfer link uses the API key. The links themselves are credentials, so use a separate
+anonymous HTTPS client and keep URLs out of errors, including transport error chains. An uploaded object must reach
+`placed` before the next job can use it. The PUT only takes it as far as object storage.
+
+NoMac names a folder download after the folder with an extra `.zip` suffix. Check against the requested basename so a
+regular ZIP file survives a pull unchanged. Extract into private staging without links. Never let a job choose a path
+outside the download tree or supply privileged file modes.

@@ -40,7 +40,7 @@ pub enum Commands {
         #[command(subcommand)]
         cmd: gh::Commands,
     },
-    /// Run desktop tests on disposable NoMac Macs
+    /// Manage disposable Macs and run commands with NoMac
     Nomac {
         #[command(subcommand)]
         cmd: nomac::Commands,

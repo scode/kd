@@ -29,7 +29,7 @@ pub(super) fn session(id: &str) -> Result<String> {
 /// command's lifetime so every poll can reuse the same authenticated client.
 pub(super) struct Api {
     agent: ureq::Agent,
-    base: String,
+    pub(super) base: String,
     key: String,
 }
 
@@ -179,7 +179,7 @@ impl Api {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
@@ -188,14 +188,20 @@ mod tests {
     /// Exercise the wire format without contacting NoMac or relying on the
     /// user's proxy and key. Close after every response to test fresh requests.
     fn server(replies: Vec<&'static str>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
+        serve(|_| replies.into_iter().map(Vec::from).collect())
+    }
+
+    /// Transfer responses can include the loopback URL itself and binary
+    /// archive data. Build the script after binding the ephemeral port.
+    pub(in super::super) fn serve(
+        responses: impl FnOnce(&str) -> Vec<Vec<u8>>,
+    ) -> (Api, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let key = tempfile::NamedTempFile::new().unwrap();
         fs::write(key.path(), "  test-credential\n").unwrap();
-        let api = Api::from_file(
-            key.path(),
-            &format!("http://{}", listener.local_addr().unwrap()),
-        )
-        .unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let api = Api::from_file(key.path(), &base).unwrap();
+        let replies = responses(&base);
         let worker = std::thread::spawn(move || {
             let mut requests = Vec::new();
             for reply in replies {
@@ -216,7 +222,8 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 requests.push(headers + &String::from_utf8(body).unwrap());
-                write!(socket, "HTTP/1.1 {reply}").unwrap();
+                socket.write_all(b"HTTP/1.1 ").unwrap();
+                socket.write_all(&reply).unwrap();
             }
             requests
         });
