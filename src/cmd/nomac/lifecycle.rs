@@ -3,7 +3,7 @@
 
 use super::{
     api::{self, Api},
-    duration_seconds,
+    drives, duration_seconds,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::Args;
@@ -23,6 +23,9 @@ pub struct Target {
 
 #[derive(Args)]
 pub struct Start {
+    /// Mount a writable drive at ~/drive, creating it if absent
+    #[arg(long, value_name="NAME", value_parser=drives::name)]
+    drive: Option<String>,
     /// Maximum session duration (e.g. 30m or 2h)
     #[arg(long, default_value="60m", value_parser=duration_seconds)]
     max_duration: u32,
@@ -51,7 +54,7 @@ impl Start {
     /// must explicitly opt out or it can modify another run's files.
     fn body(&self) -> Result<Value> {
         let mut body = json!({
-            "access":{"drive":"none"},
+            "access":{"drive":self.drive.as_deref().unwrap_or("none")},
             "limits":{"max_duration_seconds": self.max_duration, "idle_timeout_seconds": self.idle_timeout}
         });
         if let Some(cents) = self.spend_cap_cents {
@@ -83,6 +86,21 @@ impl Start {
         }
         Ok(body)
     }
+
+    /// A ready Mac alone doesn't prove that setup will survive shutdown.
+    fn check_mount(&self, session: &Session) -> Result<()> {
+        if let Some(name) = &self.drive {
+            ensure!(
+                session
+                    .drive
+                    .as_ref()
+                    .is_some_and(|d| d.name == *name && d.state == "mounted"),
+                "drive {name} not mounted, check kd nomac status {} and stop the Mac",
+                session.id
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Only these fields may reach stdout. In particular, --json should
@@ -96,6 +114,18 @@ struct Session {
     shutdown_at: Option<String>,
     ready_at: Option<String>,
     cost: Cost,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drive: Option<SessionDrive>,
+}
+
+/// Only the session can attribute a save to this Mac. The account's
+/// current drive version may already include another session's changes.
+#[derive(Deserialize, Serialize)]
+struct SessionDrive {
+    name: String,
+    state: String,
+    base_version: Option<u64>,
+    saved_version: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -130,14 +160,26 @@ impl Session {
     /// still be provisioning or have files awaiting deletion.
     fn wait(mut self, goal: Goal, mut poll: impl FnMut() -> Result<Value>) -> Result<Self> {
         let started = Instant::now();
+        let mut attached = None;
         loop {
+            if let Some(drive) = &self.drive {
+                attached.get_or_insert_with(|| drive.name.clone());
+            }
             match goal {
                 Goal::Ready => match self.state.as_str() {
                     "ready" => return Ok(self),
                     "queued" | "starting" | "provisioning" => (),
                     other => bail!("session {} did not become ready (state {other})", self.id),
                 },
-                Goal::Cleanup if self.cleanup_confirmed => return Ok(self),
+                Goal::Cleanup if self.cleanup_confirmed => {
+                    let Some(name) = attached.as_deref() else {
+                        return Ok(self);
+                    };
+                    let id = self.id.clone();
+                    return self.wait_for_save(name, started, poll).with_context(|| format!(
+                        "cleanup confirmed for session {id}, drive {name} save unconfirmed, check kd nomac status {id}"
+                    ));
+                }
                 Goal::Cleanup => ensure!(
                     started.elapsed() < Duration::from_secs(600),
                     "cleanup unconfirmed after 10 minutes, check kd nomac status {}",
@@ -148,10 +190,49 @@ impl Session {
             // cleanup isn't confirmed yet. Don't spin on that response.
             let before = Instant::now();
             let previous_state = self.state.clone();
-            self = Self::read(poll()?, &self.id)?;
+            let next = poll().and_then(|reply| Self::read(reply, &self.id));
+            self = match goal {
+                Goal::Cleanup => {
+                    next.with_context(|| format!("cleanup unconfirmed for session {}", self.id))?
+                }
+                Goal::Ready => next?,
+            };
             if self.state == previous_state && !self.cleanup_confirmed {
                 std::thread::sleep(Duration::from_secs(1).saturating_sub(before.elapsed()));
             }
+        }
+    }
+
+    /// Cleanup may finish before the uploaded version is available for
+    /// reuse. Share the cleanup deadline and pace immediate stopped replies.
+    fn wait_for_save(
+        mut self,
+        name: &str,
+        started: Instant,
+        mut poll: impl FnMut() -> Result<Value>,
+    ) -> Result<Self> {
+        loop {
+            let drive = self.drive.as_ref().context("missing drive")?;
+            ensure!(
+                drive.name == name && self.cleanup_confirmed,
+                "inconsistent session"
+            );
+            match drive.state.as_str() {
+                "saved" => {
+                    ensure!(
+                        matches!((drive.base_version, drive.saved_version), (Some(base), Some(saved)) if saved > base),
+                        "missing or stale saved version"
+                    );
+                    return Ok(self);
+                }
+                "failed" | "save_failed" | "error" => bail!("drive save failed"),
+                _ => ensure!(
+                    started.elapsed() < Duration::from_secs(600),
+                    "save still pending after 10 minutes"
+                ),
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            self = Self::read(poll()?, &self.id)?;
         }
     }
 
@@ -181,7 +262,7 @@ impl Summary {
         if json {
             println!("{}", serde_json::to_string(self)?);
         } else {
-            println!(
+            print!(
                 "{}\t{}\t{}s elapsed\t{}s billable\tcleanup confirmed: {}",
                 self.session.id,
                 self.session.state,
@@ -189,6 +270,10 @@ impl Summary {
                 self.session.cost.billable_seconds,
                 self.session.cleanup_confirmed
             );
+            if let Some(drive) = &self.session.drive {
+                print!("\tdrive: {} ({})", drive.name, drive.state);
+            }
+            println!();
         }
         Ok(())
     }
@@ -211,6 +296,7 @@ pub(super) fn start(api: &Api, args: Start) -> Result<()> {
     eprintln!("NoMac session {id}");
     let session =
         Session::read(reply, &id)?.wait(Goal::Ready, || api.get(&format!("{path}?wait=30")))?;
+    args.check_mount(&session)?;
     if args.json {
         session.summary(Timestamp::now())?.show(true)?;
     } else {
@@ -262,10 +348,10 @@ pub(super) fn stop(api: &Api, args: Target) -> Result<()> {
 /// Once DELETE succeeds, even loss of the very first GET leaves an
 /// outstanding cleanup check. Identify it for callers stopping many Macs.
 fn confirm_cleanup(id: &str, mut poll: impl FnMut() -> Result<Value>) -> Result<Session> {
-    poll()
+    let first = poll()
         .and_then(|reply| Session::read(reply, id))
-        .and_then(|session| session.wait(Goal::Cleanup, poll))
-        .with_context(|| format!("cleanup unconfirmed for session {id}"))
+        .with_context(|| format!("cleanup unconfirmed for session {id}"))?;
+    first.wait(Goal::Cleanup, poll)
 }
 
 #[cfg(test)]
@@ -334,6 +420,86 @@ mod tests {
         json!({"session":{"id":"mac-1","state":state,"cleanup_confirmed":confirmed,
             "created_at":"2026-01-01T00:00:00.000Z",
             "cost":{"billable_seconds":0},"internal":true},"extra":true})
+    }
+
+    /// Synthetic session observations include private fields to catch
+    /// accidental passthrough of drive metadata.
+    fn attached(state: &str, saved: Option<u64>) -> Value {
+        let mut value = reply("stopped", true);
+        value["session"]["drive"] = json!({"name":"base","state":state,
+            "base_version":1,"saved_version":saved,"token":"private"});
+        value
+    }
+
+    /// Never let a missing mount turn setup into a disposable installation.
+    #[test]
+    fn named_mount_required() {
+        let args = Cli::parse_from(["start", "--drive", "base", "--ask-prompts"]).start;
+        assert_eq!(
+            args.body().unwrap()["access"],
+            json!({"drive":"base","prompts":"ask"})
+        );
+        assert!(Cli::try_parse_from(["start", "--drive", "account"]).is_err());
+        let session = Session::read(attached("mounted", None), "mac-1").unwrap();
+        args.check_mount(&session).unwrap();
+        let summary = serde_json::to_value(session).unwrap();
+        assert_eq!(summary["drive"]["name"], "base");
+        assert!(summary["drive"].get("token").is_none());
+        assert!(
+            args.check_mount(&Session::read(reply("ready", false), "mac-1").unwrap())
+                .is_err()
+        );
+    }
+
+    /// The next job can reuse the drive as soon as stop succeeds. Cleanup
+    /// alone or an old version must never release that caller early.
+    #[test]
+    fn require_this_sessions_save() {
+        let mut replies = [attached("saving", None), attached("saved", Some(2))].into_iter();
+        let done = confirm_cleanup("mac-1", || Ok(replies.next().unwrap())).unwrap();
+        assert_eq!(done.drive.unwrap().saved_version, Some(2));
+        for bad in [
+            attached("failed", None),
+            attached("saved", Some(1)),
+            attached("saved", None),
+        ] {
+            let error = confirm_cleanup("mac-1", || Ok(bad.clone())).err().unwrap();
+            assert!(
+                error
+                    .to_string()
+                    .contains("cleanup confirmed for session mac-1, drive base save unconfirmed")
+            );
+        }
+        let pending = Session::read(attached("saving", None), "mac-1").unwrap();
+        assert!(
+            pending
+                .wait_for_save(
+                    "base",
+                    Instant::now() - Duration::from_secs(601),
+                    || panic!("deadline")
+                )
+                .is_err()
+        );
+    }
+
+    /// An occupied drive is a hard error. Retrying without the drive
+    /// would silently lose the caller's setup.
+    #[test]
+    fn reject_busy_drive() {
+        let (api, worker) = api::tests::serve(|_| {
+            vec![
+                b"409 Conflict\r\nConnection: close\r\n\r\n{\"error\":{\"code\":\"drive_in_use\"}}"
+                    .to_vec(),
+            ]
+        });
+        let args = Cli::parse_from(["start", "--drive", "base"]).start;
+        assert!(
+            start(&api, args)
+                .unwrap_err()
+                .to_string()
+                .contains("drive_in_use")
+        );
+        assert!(worker.join().unwrap()[0].starts_with("POST /mac/sessions HTTP/"));
     }
 
     /// Queue time counts toward elapsed time even before billing starts.

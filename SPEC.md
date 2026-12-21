@@ -999,6 +999,9 @@ charges for ready time, including gaps between commands.
   `--max-duration 60m` or `--idle-timeout 10m`. Use `--spend-cap-cents` for a per-session dollar limit expressed in
   cents. Once ready, stdout contains just the session ID. Save it for later commands. If the wait is interrupted,
   recover the ID from stderr or `kd nomac list`. Starting again requests another Mac.
+- `kd nomac start --drive NAME` mounts a writable 20 GB drive at `~/drive`, creating it empty on first use. A busy drive
+  is an error. Session summaries include the attached drive name (`drive.name` in JSON). Stop waits for this Mac's save
+  before reporting success. Files elsewhere on the Mac are lost. Drives expire after 30 days of inactivity.
 - For tests of first-launch behavior, use `--ask-prompts --gatekeeper on`. For unattended tests, use e.g.
   `--permission com.example.App=accessibility,automation` or `--permission com.example.App=all`, once per bundle. These
   settings apply only to this Mac.
