@@ -114,7 +114,8 @@ pub struct CreateArgs {
     #[arg(long = "pkg", value_name = "PACKAGE")]
     pub pkgs: Vec<String>,
 
-    /// Boat machine size. `large` has the 16 GB of memory a ubiworker has.
+    /// Boat machine size. `large` has the 16 GB of memory a
+    /// default-size ubiworker has.
     #[arg(long = "type", value_enum, default_value_t = MachineType::Large)]
     pub machine_type: MachineType,
 

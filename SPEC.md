@@ -123,11 +123,31 @@ non-ImageMagick helpers still behave correctly. It does not prove that thumbnail
 
 - Ownership of a VM is structural, not tracked in a side database: a VM is a "ubiworker" iff its name starts with
   `ubiworker-` _and_ it lives in location `us-east-a2`. Both conditions are required.
-- Infra shape (location, size, storage, boot image) is a set of hardcoded constants, not CLI flags. A ubiworker is meant
-  to be one fixed, disposable shape; something else should be built by hand with `ubi` directly. Apt packages are the
-  one deliberate exception: `create` combines a hardcoded base set (`BASE_PACKAGES`, currently empty) with repeatable
-  `--pkg` flags, because "what software this worker needs" is inherently a per-create decision in a way the rest of the
-  shape isn't.
+- The location and boot image are hardcoded constants, not CLI flags; a worker that needs something else should be built
+  by hand with `ubi` directly. The caller chooses two things per worker: its size (`--size`, below) and its apt
+  packages, where `create` combines a hardcoded base set (`BASE_PACKAGES`, currently empty) with repeatable `--pkg`
+  flags.
+- `--size` (default `standard-4`) takes the sizes Ubicloud's own CLI offers, under Ubicloud's names. Any other value is
+  refused before anything is minted or billed. The size also determines the disk, which has no flag of its own: Ubicloud
+  accepts only two disk sizes per VM size, and kd requests the smaller.
+
+  | Size          | vCPUs      | Memory  | Disk     |
+  | ------------- | ---------- | ------- | -------- |
+  | `burstable-1` | 1 (shared) | 2 GiB   | 10 GiB   |
+  | `burstable-2` | 2 (shared) | 4 GiB   | 20 GiB   |
+  | `standard-2`  | 2          | 8 GiB   | 40 GiB   |
+  | `standard-4`  | 4          | 16 GiB  | 80 GiB   |
+  | `standard-8`  | 8          | 32 GiB  | 160 GiB  |
+  | `standard-16` | 16         | 64 GiB  | 320 GiB  |
+  | `standard-30` | 30         | 120 GiB | 600 GiB  |
+  | `standard-60` | 60         | 240 GiB | 1200 GiB |
+
+- kd does not check whether Ubicloud can provide the chosen size. A size over the account's vCPU quota makes `create`
+  fail. A shortage of capacity does not: Ubicloud accepts the VM and keeps retrying until a host has room, so `create`
+  reports success. The worker's tailscale auth key expires an hour after `create` (see below), so a VM that gets its
+  host later than that boots but never joins the tailnet; destroy it and create a new one. Larger sizes need more free
+  room on a single host.
+
 - A default worker name is `ubiworker-YYYYMMDD-HHMMSS` in the local timezone, with no collision-avoidance suffix.
   Ubicloud rejects a duplicate name server-side, so kd doesn't need to detect the collision itself.
 - Every subcommand preflights the credential env vars it needs (`UBI_TOKEN` for all; `TS_API_CLIENT_ID` and
@@ -365,9 +385,9 @@ the reasoning behind it.
   from when `boat new` returned, marked as such. `boat extend <id> --ttl SECONDS` (or `--hours HOURS`) changes the
   remaining lifetime of a worker created with `--ttl`.
 - `--type` (`small`, `default`, `large` or `xlarge`, default `large`) is the one part of the shape the caller chooses,
-  besides `--pkg` and `--ttl`. ubiworker's fixed shape is a decision about one disposable shape; boat's sizes differ
-  enough in price and capacity that a fixed one would push people to `boat new` by hand. `large` has the 16 GB of memory
-  a ubiworker has (and twice its vCPUs). Whether the account's plan allows a size is boat's to say.
+  besides `--pkg` and `--ttl`. boat's sizes differ enough in price and capacity that a fixed one would push people to
+  `boat new` by hand. `large` has the 16 GB of memory a default-size ubiworker has (and twice its vCPUs). Whether the
+  account's plan allows a size is boat's to say.
 - The first-boot script reaches boat as a setup file (`boat new --setup-file`), which boat runs once, in the background,
   after the sandbox reports ready, as the unprivileged `user` account. kd puts a short prelude in front of ubiworker's
   script that re-runs the file under `sudo -n /bin/sh`, since the script assumes root, and then deletes the file: boat
@@ -470,10 +490,10 @@ so does the reasoning behind it.
   worker), and an 8-minute bound on waiting for capacity, after which Tensorlake terminates the pending sandbox. kd
   offers no TTL, no idle-timeout choice and no suspend or resume. The summary says that a worker suspended by Tensorlake
   is off the tailnet and is better recreated than resumed.
-- `--cpus N` (default 4), `--memory GIB` (default 16, a ubiworker's memory) and `--disk GIB` (default 100) are the shape
-  the caller chooses, each a positive whole number. kd checks nothing that depends on the plan (its caps, the allowed
-  memory-to-CPU ratio, the disk range); Tensorlake refuses what the plan does not allow, and its text is shown. Disk is
-  always sent, never left at Tensorlake's 10 GiB default.
+- `--cpus N` (default 4), `--memory GIB` (default 16, a default-size ubiworker's memory) and `--disk GIB` (default 100)
+  are the shape the caller chooses, each a positive whole number. kd checks nothing that depends on the plan (its caps,
+  the allowed memory-to-CPU ratio, the disk range); Tensorlake refuses what the plan does not allow, and its text is
+  shown. Disk is always sent, never left at Tensorlake's 10 GiB default.
 - Tensorlake has no first-boot hook, so `create` starts the script itself once the sandbox is running, through
   Tensorlake's process API. Before the shared script, kd's own prefix checks that PID 1 is systemd and waits up to 3
   minutes for `systemctl is-system-running` to report `running` or `degraded`. By default `create` returns as soon as

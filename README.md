@@ -70,6 +70,10 @@ kd gh pr list --include-mine
 kd ubiworker create
 kd ubiworker create myname
 
+# Pick a Ubicloud VM size (default standard-4: 4 vCPU, 16 GiB). The disk size
+# follows from it; `kd ubiworker create --help` lists the sizes.
+kd ubiworker create --size standard-16
+
 # Request apt packages, installed asynchronously (with an apt-get
 # dist-upgrade) after boot; see SPEC.md for what "asynchronously" means.
 kd ubiworker create --pkg build-essential --pkg git
@@ -363,9 +367,9 @@ Upgrading from a kd that predates Tailscale SSH: workers it created joined the t
 Tailscale SSH host key, so `kd ubiworker ssh` fails against them. Run `sudo tailscale set --ssh` on each one (over
 whatever access you used before), or destroy and recreate them.
 
-Every worker gets the same fixed shape: location `us-east-a2`, size `standard-4`, an 80 GiB disk, and the
-`ubuntu-resolute` image — this isn't configurable via flags. See `SPEC.md` for the intentional behavior around
-ownership, naming, and the minted tailscale key's lifetime.
+`--size` picks the VM size, and with it the disk size; the default is `standard-4` (4 vCPU, 16 GiB of memory, 80 GiB
+disk). Everything else about the shape is fixed: location `us-east-a2` and the `ubuntu-resolute` image. See `SPEC.md`
+for the intentional behavior around ownership, naming, and the minted tailscale key's lifetime.
 
 `kd boatworker` is the same idea on [boat.dev](https://boat.dev). It shells out to the `boat` CLI, which must be on
 `PATH` and signed in (`boat login`); kd needs no boat credentials of its own. A boatworker is any sandbox whose name
