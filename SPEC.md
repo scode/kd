@@ -128,20 +128,25 @@ non-ImageMagick helpers still behave correctly. It does not prove that thumbnail
   packages, where `create` combines a hardcoded base set (`BASE_PACKAGES`, currently empty) with repeatable `--pkg`
   flags.
 - `--size` (default `standard-4`) takes the sizes Ubicloud's own CLI offers, under Ubicloud's names. Any other value is
-  refused before anything is minted or billed. Whether the account's quota and the location's capacity allow a size is
-  Ubicloud's to say. The size also determines the disk, which has no flag of its own: Ubicloud accepts only two disk
-  sizes per VM size, and kd requests the smaller.
+  refused before anything is minted or billed. The size also determines the disk, which has no flag of its own: Ubicloud
+  accepts only two disk sizes per VM size, and kd requests the smaller.
 
-  | Size          | vCPUs      | Memory | Disk    |
-  | ------------- | ---------- | ------ | ------- |
-  | `burstable-1` | 1 (shared) | 2 GB   | 10 GB   |
-  | `burstable-2` | 2 (shared) | 4 GB   | 20 GB   |
-  | `standard-2`  | 2          | 8 GB   | 40 GB   |
-  | `standard-4`  | 4          | 16 GB  | 80 GB   |
-  | `standard-8`  | 8          | 32 GB  | 160 GB  |
-  | `standard-16` | 16         | 64 GB  | 320 GB  |
-  | `standard-30` | 30         | 120 GB | 600 GB  |
-  | `standard-60` | 60         | 240 GB | 1200 GB |
+  | Size          | vCPUs      | Memory  | Disk     |
+  | ------------- | ---------- | ------- | -------- |
+  | `burstable-1` | 1 (shared) | 2 GiB   | 10 GiB   |
+  | `burstable-2` | 2 (shared) | 4 GiB   | 20 GiB   |
+  | `standard-2`  | 2          | 8 GiB   | 40 GiB   |
+  | `standard-4`  | 4          | 16 GiB  | 80 GiB   |
+  | `standard-8`  | 8          | 32 GiB  | 160 GiB  |
+  | `standard-16` | 16         | 64 GiB  | 320 GiB  |
+  | `standard-30` | 30         | 120 GiB | 600 GiB  |
+  | `standard-60` | 60         | 240 GiB | 1200 GiB |
+
+- kd does not check whether Ubicloud can provide the chosen size. A size over the account's vCPU quota makes `create`
+  fail. A shortage of capacity does not: Ubicloud accepts the VM and keeps retrying until a host has room, so `create`
+  reports success. The worker's tailscale auth key expires an hour after `create` (see below), so a VM that gets its
+  host later than that boots but never joins the tailnet; destroy it and create a new one. Larger sizes need more free
+  room on a single host.
 
 - A default worker name is `ubiworker-YYYYMMDD-HHMMSS` in the local timezone, with no collision-avoidance suffix.
   Ubicloud rejects a duplicate name server-side, so kd doesn't need to detect the collision itself.

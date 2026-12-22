@@ -56,8 +56,7 @@ pub(crate) const TAILSCALE_TAG: &str = "tag:ubicloud";
 /// ownership convention).
 pub(crate) const NAME_PREFIX: &str = "ubiworker-";
 // ── Unix login user ──────────────────────────────────────────────────────
-// The one piece of worker shape that is *not* a constant: it follows the
-// operator running kd.
+// Neither a constant nor a flag: it follows the operator running kd.
 
 /// The Unix login user provisioned on a worker, and the user `ssh` logs in
 /// as: whoever is running kd, by local username.
@@ -149,36 +148,39 @@ fn validate_unix_user(user: &str) -> anyhow::Result<()> {
 /// These are the sizes Ubicloud's own CLI offers. They are spelled out
 /// rather than passed through as a free string so a typo fails in kd's
 /// argument parsing, before an auth key is minted. The cost is that a size
-/// Ubicloud adds later needs a kd change. Whether the account's quota and
-/// the location's capacity allow a size is Ubicloud's to decide; kd does
-/// not look it up.
+/// Ubicloud adds later needs a kd change.
+///
+/// kd does not look up whether the account's quota or the location's
+/// capacity allow a size, and Ubicloud treats the two differently. Over
+/// quota, `ubi vm create` fails. Short of capacity, it succeeds and the VM
+/// waits for a host, possibly past the auth key's expiry (see SPEC.md).
 ///
 /// The variant docs double as `--help` text. The disk is part of the size,
 /// not a separate choice: see [`VmSize::storage_size_gib`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum VmSize {
-    /// 1 shared vCPU, 2 GB memory, 10 GB disk
+    /// 1 shared vCPU, 2 GiB memory, 10 GiB disk
     #[value(name = "burstable-1")]
     Burstable1,
-    /// 2 shared vCPU, 4 GB memory, 20 GB disk
+    /// 2 shared vCPU, 4 GiB memory, 20 GiB disk
     #[value(name = "burstable-2")]
     Burstable2,
-    /// 2 vCPU, 8 GB memory, 40 GB disk
+    /// 2 vCPU, 8 GiB memory, 40 GiB disk
     #[value(name = "standard-2")]
     Standard2,
-    /// 4 vCPU, 16 GB memory, 80 GB disk
+    /// 4 vCPU, 16 GiB memory, 80 GiB disk
     #[value(name = "standard-4")]
     Standard4,
-    /// 8 vCPU, 32 GB memory, 160 GB disk
+    /// 8 vCPU, 32 GiB memory, 160 GiB disk
     #[value(name = "standard-8")]
     Standard8,
-    /// 16 vCPU, 64 GB memory, 320 GB disk
+    /// 16 vCPU, 64 GiB memory, 320 GiB disk
     #[value(name = "standard-16")]
     Standard16,
-    /// 30 vCPU, 120 GB memory, 600 GB disk
+    /// 30 vCPU, 120 GiB memory, 600 GiB disk
     #[value(name = "standard-30")]
     Standard30,
-    /// 60 vCPU, 240 GB memory, 1200 GB disk
+    /// 60 vCPU, 240 GiB memory, 1200 GiB disk
     #[value(name = "standard-60")]
     Standard60,
 }
@@ -227,8 +229,8 @@ pub struct CreateArgs {
     pub name: Option<String>,
 
     /// Ubicloud VM size, which also determines the disk size. Burstable
-    /// sizes share their CPUs: Ubicloud limits them to about half of each
-    /// vCPU, apart from brief bursts.
+    /// sizes share their CPUs: Ubicloud limits them to about half of their
+    /// total vCPU time, apart from brief bursts.
     #[arg(long, value_enum, default_value_t = VmSize::Standard4)]
     pub size: VmSize,
 

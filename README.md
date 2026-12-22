@@ -70,7 +70,7 @@ kd gh pr list --include-mine
 kd ubiworker create
 kd ubiworker create myname
 
-# Pick a Ubicloud VM size (default standard-4: 4 vCPU, 16 GB). The disk size
+# Pick a Ubicloud VM size (default standard-4: 4 vCPU, 16 GiB). The disk size
 # follows from it; `kd ubiworker create --help` lists the sizes.
 kd ubiworker create --size standard-16
 
@@ -367,7 +367,7 @@ Upgrading from a kd that predates Tailscale SSH: workers it created joined the t
 Tailscale SSH host key, so `kd ubiworker ssh` fails against them. Run `sudo tailscale set --ssh` on each one (over
 whatever access you used before), or destroy and recreate them.
 
-`--size` picks the VM size, and with it the disk size; the default is `standard-4` (4 vCPU, 16 GB of memory, 80 GB
+`--size` picks the VM size, and with it the disk size; the default is `standard-4` (4 vCPU, 16 GiB of memory, 80 GiB
 disk). Everything else about the shape is fixed: location `us-east-a2` and the `ubuntu-resolute` image. See `SPEC.md`
 for the intentional behavior around ownership, naming, and the minted tailscale key's lifetime.
 
