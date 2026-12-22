@@ -16,8 +16,8 @@
 //! returns as soon as `ubi vm create` does, before the VM has even booted.
 
 use super::{
-    BOOT_IMAGE, CreateArgs, LOCATION, SIZE, STORAGE_SIZE_GIB, TAILSCALE_TAG, TS_API_CLIENT_ID,
-    UBI_TOKEN, default_worker_name, local_unix_user, normalize_worker_name,
+    BOOT_IMAGE, CreateArgs, LOCATION, TAILSCALE_TAG, TS_API_CLIENT_ID, UBI_TOKEN, VmSize,
+    default_worker_name, local_unix_user, normalize_worker_name,
 };
 use crate::cmd::worker_bootstrap::init_script::{
     BASE_PACKAGES, bootstrap_packages, redact_auth_key, render_init_script, validate_package_name,
@@ -91,8 +91,13 @@ pub fn run(args: CreateArgs) -> anyhow::Result<()> {
     // before this hits `debug!`, which -v/-vv can turn on.
     debug!("init script:\n{}", redact_auth_key(&init_script, &auth_key));
 
-    info!("Creating VM {}/{}...", LOCATION, name);
-    create_vm(&sh, &name, &unix_user, &ssh_keys, &init_script)?;
+    info!(
+        "Creating {} VM {}/{}...",
+        args.size.as_ubi_size(),
+        LOCATION,
+        name
+    );
+    create_vm(&sh, &name, args.size, &unix_user, &ssh_keys, &init_script)?;
 
     // Best-effort and last: the login only feeds the printed policy
     // suggestion, so a machine where it can't be resolved still gets its
@@ -307,12 +312,13 @@ fn validate_authorized_keys_line(line: &str) -> anyhow::Result<()> {
 fn create_vm(
     sh: &Shell,
     name: &str,
+    size: VmSize,
     unix_user: &str,
     ssh_keys: &str,
     init_script: &str,
 ) -> anyhow::Result<()> {
     debug!("ubi vm {}/{} create ...", LOCATION, name);
-    let args = create_vm_args(name, unix_user, ssh_keys, init_script);
+    let args = create_vm_args(name, size, unix_user, ssh_keys, init_script);
     cmd!(sh, "ubi {args...}")
         .quiet()
         .secret()
@@ -322,7 +328,9 @@ fn create_vm(
 }
 
 /// The `ubi` argv (everything after the program name) for provisioning a
-/// worker — the fixed shape constants plus the per-worker values.
+/// worker — the fixed shape constants plus the per-worker values. The disk
+/// size follows from `size`, so the two always form a pair Ubicloud accepts
+/// (see [`VmSize::storage_size_gib`]).
 ///
 /// Split out of [`create_vm`] purely so the argument assembly is
 /// unit-testable: the one value most likely to regress is `--unix-user`,
@@ -330,14 +338,20 @@ fn create_vm(
 /// (see `local_unix_user`). A test pinning the exact `--unix-user=<user>`
 /// token is what keeps the provisioned account in lockstep with the one
 /// `kd ubiworker ssh` later targets.
-fn create_vm_args(name: &str, unix_user: &str, ssh_keys: &str, init_script: &str) -> Vec<String> {
+fn create_vm_args(
+    name: &str,
+    size: VmSize,
+    unix_user: &str,
+    ssh_keys: &str,
+    init_script: &str,
+) -> Vec<String> {
     vec![
         "vm".to_string(),
         format!("{LOCATION}/{name}"),
         "create".to_string(),
         format!("--boot-image={BOOT_IMAGE}"),
-        format!("--size={SIZE}"),
-        format!("--storage-size={STORAGE_SIZE_GIB}"),
+        format!("--size={}", size.as_ubi_size()),
+        format!("--storage-size={}", size.storage_size_gib()),
         format!("--unix-user={unix_user}"),
         format!("--init-script={init_script}"),
         ssh_keys.to_string(),
@@ -657,9 +671,18 @@ mod tests {
     /// whether alongside or instead of the operator-derived one — or
     /// dropping the flag, must fail here even though every summary/ssh test
     /// would still pass.
+    ///
+    /// The size is deliberately not the default one, so an argv that ignored
+    /// `--size`, or kept the default's disk with another size, fails too.
     #[test]
-    fn create_vm_args_pass_the_unix_user_and_fixed_shape() {
-        let args = create_vm_args("ubiworker-foo", "alice", "ssh-ed25519 AAAA", "#!/bin/sh\n");
+    fn create_vm_args_pass_the_unix_user_and_shape() {
+        let args = create_vm_args(
+            "ubiworker-foo",
+            VmSize::Standard16,
+            "alice",
+            "ssh-ed25519 AAAA",
+            "#!/bin/sh\n",
+        );
         let unix_user_args: Vec<&str> = args
             .iter()
             .filter(|a| a.starts_with("--unix-user="))
@@ -673,6 +696,8 @@ mod tests {
         assert_eq!(args[0], "vm");
         assert_eq!(args[1], "us-east-a2/ubiworker-foo");
         assert_eq!(args[2], "create");
+        assert!(args.contains(&"--size=standard-16".to_string()));
+        assert!(args.contains(&"--storage-size=320".to_string()));
         assert!(args.contains(&"--init-script=#!/bin/sh\n".to_string()));
         assert_eq!(args.last().unwrap(), "ssh-ed25519 AAAA");
     }

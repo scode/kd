@@ -34,21 +34,18 @@ pub mod ssh;
 
 use crate::cmd::worker_bootstrap::EnvVar;
 use anyhow::{Context, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use tracing::debug;
 use xshell::{Shell, cmd};
 
 // ── Hardcoded infra parameters ──────────────────────────────────────────
-// Not exposed as flags: a ubiworker is meant to be one fixed, disposable
-// shape. If you need something else, build it by hand with `ubi` directly.
+// Not exposed as flags: apart from its size (see `VmSize`), a ubiworker has
+// one fixed, disposable shape. If you need something else, build it by hand
+// with `ubi` directly.
 
 /// Ubicloud location every ubiworker is created in, and the location half
 /// of the ownership test (see module docs).
 pub(crate) const LOCATION: &str = "us-east-a2";
-/// Ubicloud VM size (vCPU/RAM class).
-pub(crate) const SIZE: &str = "standard-4";
-/// Boot disk size, in GiB.
-pub(crate) const STORAGE_SIZE_GIB: u32 = 80;
 /// Boot image slug.
 pub(crate) const BOOT_IMAGE: &str = "ubuntu-resolute";
 /// Tailscale ACL tag applied to every minted auth key, and — because the
@@ -146,13 +143,94 @@ fn validate_unix_user(user: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `kd ubiworker create [NAME]` arguments.
+/// Ubicloud VM sizes accepted by `create --size`, named as Ubicloud names
+/// them.
+///
+/// These are the sizes Ubicloud's own CLI offers. They are spelled out
+/// rather than passed through as a free string so a typo fails in kd's
+/// argument parsing, before an auth key is minted. The cost is that a size
+/// Ubicloud adds later needs a kd change. Whether the account's quota and
+/// the location's capacity allow a size is Ubicloud's to decide; kd does
+/// not look it up.
+///
+/// The variant docs double as `--help` text. The disk is part of the size,
+/// not a separate choice: see [`VmSize::storage_size_gib`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum VmSize {
+    /// 1 shared vCPU, 2 GB memory, 10 GB disk
+    #[value(name = "burstable-1")]
+    Burstable1,
+    /// 2 shared vCPU, 4 GB memory, 20 GB disk
+    #[value(name = "burstable-2")]
+    Burstable2,
+    /// 2 vCPU, 8 GB memory, 40 GB disk
+    #[value(name = "standard-2")]
+    Standard2,
+    /// 4 vCPU, 16 GB memory, 80 GB disk
+    #[value(name = "standard-4")]
+    Standard4,
+    /// 8 vCPU, 32 GB memory, 160 GB disk
+    #[value(name = "standard-8")]
+    Standard8,
+    /// 16 vCPU, 64 GB memory, 320 GB disk
+    #[value(name = "standard-16")]
+    Standard16,
+    /// 30 vCPU, 120 GB memory, 600 GB disk
+    #[value(name = "standard-30")]
+    Standard30,
+    /// 60 vCPU, 240 GB memory, 1200 GB disk
+    #[value(name = "standard-60")]
+    Standard60,
+}
+
+impl VmSize {
+    /// The value `ubi vm create --size` expects.
+    pub(crate) fn as_ubi_size(self) -> &'static str {
+        match self {
+            VmSize::Burstable1 => "burstable-1",
+            VmSize::Burstable2 => "burstable-2",
+            VmSize::Standard2 => "standard-2",
+            VmSize::Standard4 => "standard-4",
+            VmSize::Standard8 => "standard-8",
+            VmSize::Standard16 => "standard-16",
+            VmSize::Standard30 => "standard-30",
+            VmSize::Standard60 => "standard-60",
+        }
+    }
+
+    /// Boot disk size to request with this VM size, as the number
+    /// `ubi vm create --storage-size` expects.
+    ///
+    /// Ubicloud accepts exactly two disk sizes for each VM size and refuses
+    /// anything else, so one disk constant cannot serve every size. This is
+    /// always the smaller of the two (the larger is double).
+    pub(crate) fn storage_size_gib(self) -> u32 {
+        match self {
+            VmSize::Burstable1 => 10,
+            VmSize::Burstable2 => 20,
+            VmSize::Standard2 => 40,
+            VmSize::Standard4 => 80,
+            VmSize::Standard8 => 160,
+            VmSize::Standard16 => 320,
+            VmSize::Standard30 => 600,
+            VmSize::Standard60 => 1200,
+        }
+    }
+}
+
+/// `kd ubiworker create [NAME] [--size SIZE] [--pkg PACKAGE]...` arguments.
 #[derive(Args)]
 pub struct CreateArgs {
     /// Worker name. Defaults to `ubiworker-<local timestamp>`. A custom
     /// name gets the `ubiworker-` prefix prepended automatically if it's
     /// missing.
     pub name: Option<String>,
+
+    /// Ubicloud VM size, which also determines the disk size. Burstable
+    /// sizes share their CPUs: Ubicloud limits them to about half of each
+    /// vCPU, apart from brief bursts.
+    #[arg(long, value_enum, default_value_t = VmSize::Standard4)]
+    pub size: VmSize,
 
     /// Apt package to install on the worker at first boot (repeatable:
     /// `--pkg build-essential --pkg git`). Installation — together with an
@@ -489,6 +567,60 @@ mod tests {
     use jiff::civil::date;
     use jiff::tz::TimeZone;
     use std::path::PathBuf;
+
+    /// Pins every accepted `--size` value to the size and disk sent to
+    /// Ubicloud. Ubicloud refuses a disk size that doesn't belong to the VM
+    /// size, and kd would only find out after minting an auth key, so the
+    /// pairs are written out here independently of the code. Also checks
+    /// that the name typed on the command line is the name `ubi` gets, since
+    /// the two are spelled separately.
+    #[test]
+    fn vm_sizes_map_to_ubicloud_names_and_disks() {
+        let sizes: Vec<(String, &str, u32)> = VmSize::value_variants()
+            .iter()
+            .map(|s| {
+                let flag_value = s.to_possible_value().unwrap().get_name().to_string();
+                (flag_value, s.as_ubi_size(), s.storage_size_gib())
+            })
+            .collect();
+        let expected: Vec<(String, &str, u32)> = [
+            ("burstable-1", 10),
+            ("burstable-2", 20),
+            ("standard-2", 40),
+            ("standard-4", 80),
+            ("standard-8", 160),
+            ("standard-16", 320),
+            ("standard-30", 600),
+            ("standard-60", 1200),
+        ]
+        .into_iter()
+        .map(|(name, disk)| (name.to_string(), name, disk))
+        .collect();
+        assert_eq!(sizes, expected);
+    }
+
+    /// `create` without `--size` must keep making a `standard-4`: a changed
+    /// default would silently change what every existing invocation costs.
+    /// An unknown size must be refused by argument parsing, before anything
+    /// is minted or billed.
+    #[test]
+    fn create_size_defaults_to_standard_4_and_rejects_unknown_sizes() {
+        #[derive(clap::Parser)]
+        struct TestCreate {
+            #[command(flatten)]
+            args: CreateArgs,
+        }
+        let parse = |argv: &[&str]| {
+            <TestCreate as clap::Parser>::try_parse_from(argv).map(|cli| cli.args.size)
+        };
+
+        assert_eq!(parse(&["create"]).unwrap(), VmSize::Standard4);
+        assert_eq!(
+            parse(&["create", "--size", "standard-16"]).unwrap(),
+            VmSize::Standard16
+        );
+        assert!(parse(&["create", "--size", "standard-5"]).is_err());
+    }
 
     /// The Tailscale hint names the tag literally (see the const's docs);
     /// this keeps it from drifting if `TAILSCALE_TAG` is ever changed.
