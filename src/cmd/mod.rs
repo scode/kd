@@ -1,5 +1,6 @@
 //! Top-level command dispatch. Each submodule owns a domain of functionality.
 
+pub mod boatpool;
 pub mod boatworker;
 pub mod cargo;
 pub mod cli_proxy_api;
@@ -15,6 +16,8 @@ use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// Run expensive work on a pool of boat.dev VMs
+    Boatpool(boatpool::Boatpool),
     /// boat.dev worker sandbox commands
     Boatworker {
         #[command(subcommand)]
@@ -65,6 +68,7 @@ pub enum Commands {
 impl Commands {
     pub fn run(self) -> anyhow::Result<()> {
         match self {
+            Commands::Boatpool(cmd) => cmd.run(),
             Commands::Boatworker { cmd } => cmd.run(),
             Commands::Cargo { cmd } => cmd.run(),
             Commands::CliProxyApi { cmd } => cmd.run(),

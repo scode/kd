@@ -114,6 +114,14 @@ kd ubiworker ssh -L 8080:localhost:80
 kd ubiworker ssh -- -v
 kd ubiworker ssh -- -L 8080:localhost:80
 
+# Run builds and tests on up to 3 boat.dev VMs instead of this machine. Made
+# for coding agents: `instructions` prints the guide they follow.
+kd boatpool instructions
+kd boatpool open --budget 3
+kd boatpool lease --pool POOL --minutes 60
+kd boatpool exec --lease LEASE -- cargo test
+kd boatpool close --pool POOL
+
 # Create a disposable boat.dev worker sandbox that enrolls itself into the
 # tailnet (tag:boat) like a ubiworker, runs until destroyed, and gets none of
 # your boat account's stored secrets. Same name and --pkg handling as
@@ -196,6 +204,15 @@ kd cli-proxy-api overview
 kd cli-proxy-api overview --recent
 kd cli-proxy-api overview --privacy   # "Account 1" instead of emails
 ```
+
+## Use boats for expensive work
+
+`kd boatpool` lets a coding agent move builds, test runs and lints to a few [boat.dev](https://boat.dev) VMs, up to a
+number you give it. It ships the working copy, keeps build output on the boat between runs, and never makes a start that
+boat would charge extra for. It runs commands only: no agents and no credentials go to the boats. It needs the `boat`
+CLI on `PATH`, signed in (`boat login`). Tell your agent to run `kd boatpool instructions`, which prints
+[the guide](docs/boatpool.md). See [SPEC.md](SPEC.md#kd-boatpool) for the rules, and `kd boatworker` for a boat of your
+own to log in to.
 
 ## Use NoMac with kd
 

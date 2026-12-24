@@ -1,0 +1,86 @@
+epoch 1 (oldest supported 1)
+boatpool --epoch required=false takes_value=true values=[] default=[]
+boatpool instructions
+boatpool epoch
+boatpool open
+boatpool open --budget required=true takes_value=true values=[] default=[]
+boatpool open --type required=false takes_value=true values=["small", "default", "large", "xlarge"] default=["large"]
+boatpool open --label required=false takes_value=true values=[] default=[""]
+boatpool list
+boatpool list --json required=false takes_value=false values=["true", "false"] default=[]
+boatpool status
+boatpool status --pool required=true takes_value=true values=[] default=[]
+boatpool status --json required=false takes_value=false values=["true", "false"] default=[]
+boatpool budget
+boatpool budget --pool required=true takes_value=true values=[] default=[]
+boatpool budget <budget> required=true takes_value=true values=[] default=[]
+boatpool lease
+boatpool lease --pool required=true takes_value=true values=[] default=[]
+boatpool lease --minutes required=true takes_value=true values=[] default=[]
+boatpool lease --count required=false takes_value=true values=[] default=["1"]
+boatpool lease --at-least required=false takes_value=true values=[] default=[]
+boatpool lease --label required=false takes_value=true values=[] default=[""]
+boatpool lease --disposable required=false takes_value=false values=["true", "false"] default=[]
+boatpool lease --json required=false takes_value=false values=["true", "false"] default=[]
+boatpool renew
+boatpool renew --lease required=true takes_value=true values=[] default=[]
+boatpool renew --minutes required=true takes_value=true values=[] default=[]
+boatpool release
+boatpool release --lease required=true takes_value=true values=[] default=[]
+boatpool release --delete required=false takes_value=false values=["true", "false"] default=[]
+boatpool exec
+boatpool exec --lease required=true takes_value=true values=[] default=[]
+boatpool exec --boat required=false takes_value=true values=[] default=[]
+boatpool exec --out required=false takes_value=true values=[] default=[]
+boatpool exec --no-sync required=false takes_value=false values=["true", "false"] default=[]
+boatpool exec --fresh required=false takes_value=false values=["true", "false"] default=[]
+boatpool exec --untracked required=false takes_value=false values=["true", "false"] default=[]
+boatpool exec --env required=false takes_value=true values=[] default=[]
+boatpool exec --config required=false takes_value=true values=[] default=[]
+boatpool exec <command> required=true takes_value=true values=[] default=[]
+boatpool push
+boatpool push --lease required=true takes_value=true values=[] default=[]
+boatpool push --boat required=false takes_value=true values=[] default=[]
+boatpool push <local> required=true takes_value=true values=[] default=[]
+boatpool push <remote> required=true takes_value=true values=[] default=[]
+boatpool pull
+boatpool pull --lease required=true takes_value=true values=[] default=[]
+boatpool pull --boat required=false takes_value=true values=[] default=[]
+boatpool pull <remote> required=true takes_value=true values=[] default=[]
+boatpool pull <local> required=true takes_value=true values=[] default=[]
+boatpool close
+boatpool close --pool required=true takes_value=true values=[] default=[]
+boatpool close --force required=false takes_value=false values=["true", "false"] default=[]
+{
+  "epoch": 0,
+  "id": "0123456789ab",
+  "account": "me",
+  "checkout": "/w/a",
+  "label": "",
+  "budget": 4,
+  "machine_type": "large",
+  "created": "1970-01-01T00:00:00Z",
+  "boats": [
+    {
+      "name": "a",
+      "id": "bx_a",
+      "dirty": false,
+      "disposable": false,
+      "tree": "/w/a",
+      "packages": "hash",
+      "setup": "hash"
+    }
+  ],
+  "leases": [
+    {
+      "id": "0123456789ab-1",
+      "checkout": "/w/a",
+      "label": "",
+      "boats": [
+        "bx_a"
+      ],
+      "expires": "1970-01-01T00:01:40Z",
+      "disposable": false
+    }
+  ]
+}
