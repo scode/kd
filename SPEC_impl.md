@@ -51,6 +51,36 @@ A GraphQL response with `errors` makes `gh api graphql` exit non-zero even when 
 `NOT_FOUND`s (a PR that became inaccessible after the search). The transport therefore hands on any JSON body regardless
 of exit status, and `query_data` tolerates `NOT_FOUND` while failing on any other error.
 
+## kd boatpool
+
+- Locks are kernel `flock`s and never files holding a pid. The kernel releases them however the holder dies, while a pid
+  has to be judged alive later and may have been reused. Lock files are not unlinked while the pool exists, or two
+  processes could each lock a different inode under one name. The pool lock comes first and boat locks are only tried,
+  never waited for, because a process holding a boat lock may be waiting for the pool lock. The starts lock, which all
+  pools share, comes last.
+- `FrozenPool` is all that `list` and `close` need, and its fields and the lock paths never change, whatever the epoch.
+  A pool nobody can close leaves boats billing.
+- `remote.sh` is passed to `bash -c` on every call and not installed on the boat. An installed copy could differ from
+  the kd using it, for example after an update in the middle of a session.
+- A sync deletes what an earlier sync shipped, from a manifest on the boat, and nothing else. Do not replace this with
+  `rsync --delete` and a list of directories to protect: any list misses some project's build output, and `.gitignore`
+  cannot stand in for one, because nested ignore files name things that are tracked elsewhere.
+- rsync compares content and copies no times. Local times say nothing about the last build on the boat, and with them a
+  changed file can look older than the output built from its predecessor.
+- `boat exec` always gets `--timeout 0`, and a stream without the exit frame is never a result. Do not count on the
+  client to stop the remote command. Observed with boat CLI 1.0.200: on SIGTERM, SIGINT or SIGHUP it exits 130 at once,
+  without an exit frame, and the remote command was still there 0.4 s later. So kd stops the command's systemd scope
+  (`kd-boatpool-*`) itself, and every step does that first, for the case that the kd before it was killed.
+- The steps of `remote.sh` take turns through a lock on the boat, because one can outlive its kd. The lock must not
+  reach the command, or anything a step starts: whatever keeps it open would block the boat for good. It does not keep
+  the order either, so each call also writes its name to `turn` before it waits, and does nothing unless it is still the
+  latest afterwards. Otherwise a sync left over from a dead kd can put an old tree back under a newer command.
+- `prepare` in `remote.sh` removes all containers. Tests run the script on the local machine, so they put stand-ins for
+  `docker`, `podman`, `sudo`, `systemctl`, `systemd-run` and `apt-get` first in its `PATH`. Never run it here without
+  them. That once removed a developer's own containers.
+- Absence from `boat list` does not drop a boat from the record, because the listing is one page. Only boat's not-found
+  answer or a final state does.
+
 ## kd boatworker
 
 - The first-boot script is the shared `worker_bootstrap::init_script::render_init_script` that ubiworkers run, called

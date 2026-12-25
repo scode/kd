@@ -47,6 +47,9 @@ fn main() -> anyhow::Result<()> {
     // to the journal, where escape codes show up as literal noise.
     let subscriber = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
+        // Otherwise a log line that cannot be written (`kd ... 2>&1 | head`)
+        // panics, wherever kd happens to be.
+        .log_internal_errors(false)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()));
     if matches!(cli.command, cmd::Commands::Nomac { .. }) {
         // NoMac uses credentials in URLs as well as headers. Even with -vv, only

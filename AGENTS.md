@@ -16,7 +16,7 @@ cargo clippy -- -D warnings
 cargo test
 dprint check
 bash -n install.sh
-shellcheck install.sh
+shellcheck install.sh src/cmd/boatpool/remote.sh
 ```
 
 Use the stable Rust toolchain with rustfmt and clippy available. CI refreshes it with

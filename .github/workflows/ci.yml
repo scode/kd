@@ -65,4 +65,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash -n install.sh
-      - run: shellcheck install.sh
+      - run: shellcheck install.sh src/cmd/boatpool/remote.sh

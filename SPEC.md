@@ -297,6 +297,183 @@ non-ImageMagick helpers still behave correctly. It does not prove that thumbnail
   (`<user>@ubiworker-foo`), never the full forwarded argv: forwarded ssh arguments can carry secrets, and joining them
   into one string for an error message would also lose their original argument boundaries.
 
+## kd boatpool
+
+`kd boatpool` moves expensive work (builds, test runs, lints) from the local machine to a few
+[boat](https://docs.boat.dev) VMs, up to a number the user gives. It is meant for coding agents, and works from any git
+or jj checkout.
+
+It does not run agents on boats, and never puts credentials on them. `scode-ssh-delegate` covers that. It is also not
+`kd boatworker`, which creates standalone boats that join the tailnet and is unchanged. Pool boats never join the
+tailnet, and are named `boatpool-<pool>-<n>` so that `kd boatworker destroy --all` cannot match them.
+
+### Commands
+
+| Command                                                                                              | What it does                                                |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `instructions`                                                                                       | Print the agent guide. Works offline and without a login    |
+| `epoch`                                                                                              | Print the current and the oldest supported epoch            |
+| `open --budget N [--type T] [--label TEXT]`                                                          | Make a pool record and print its id. Starts no boats        |
+| `list`                                                                                               | List this machine's pools and their leases                  |
+| `status --pool P`                                                                                    | Show a pool's boats, deadlines, leases and running commands |
+| `budget --pool P N`                                                                                  | Change the budget                                           |
+| `lease --pool P --minutes M [--count N] [--at-least K] [--disposable]`                               | Hold boats, creating them if needed. Prints lease and boats |
+| `renew --lease L --minutes M`                                                                        | Move the expiry of an unexpired lease                       |
+| `release --lease L [--delete]`                                                                       | End a lease. Boats stay in the pool unless `--delete`       |
+| `exec --lease L [--boat B] [--out DIR] [--no-sync] [--fresh] [--untracked] [--env K=V]... -- CMD...` | Sync the checkout, then run one command                     |
+| `push --lease L [--boat B] LOCAL REMOTE`                                                             | Copy a file or directory to a boat                          |
+| `pull --lease L [--boat B] REMOTE LOCAL`                                                             | Copy a file or directory back                               |
+| `close --pool P [--force]`                                                                           | Delete every boat in the pool, then its record              |
+
+`--boat` is required when a lease holds more than one. `list`, `status` and `lease` accept `--json`.
+
+### Pools and budget
+
+- A pool belongs to one session. Two sessions that each open a pool with `--budget 4` can use eight boats between them.
+  Sharing is opt-in: hand another agent the pool id. Subagents of one session share its pool this way.
+- The budget caps how many boats exist at once, not how many are created over time. All boats in a pool have the same
+  size, `large` by default.
+- Lowering the budget deletes free boats until the pool fits. Boats that are leased or busy stay, and kd says so.
+- Records live in `$XDG_STATE_HOME/kd/boatpool/<pool>/` (normally `~/.local/state`). `list` finds a pool and its leases
+  again after an agent loses their ids, even while boat is out of reach.
+- A pool belongs to the boat account that opened it. Under another login boat reports every boat of the pool as not
+  found, which would look like they were deleted. So kd then forgets none of them, and refuses to create boats or to
+  finish a `close`. The record holds a hash of the account and not its name.
+- A boat is recorded as soon as boat reports its id, before it is known to be ready. Each one also carries the boat
+  label `kd-boatpool=<pool>`, so `close` finds a boat that kd did not get to record. kd never runs anything on, extends
+  or deletes a boat that neither a pool's record nor its label claims. `list` reports boats named `boatpool-...` that
+  have no record here, but leaves them alone, since they may belong to another machine.
+
+### Cost rules
+
+- Boat charges per start, and running time is cheap. So boats are set up once and reused until the pool is closed.
+- A boat is created only when `boat limits` says the start is free. Otherwise `lease` makes do with fewer if
+  `--at-least` allows it, or fails, and says when boat expects room again. Refused starts are never retried.
+- Pools on one machine take turns asking for the limits and starting boats, so that two cannot both take the last free
+  start. Another machine, or any other use of the account, can still take it in that moment, and boat then charges for
+  ours. `boat billing extra-starts` is the account's own switch against that.
+- Boats do not stop when idle. Each has a deadline after which boat deletes it, running command or not. Every lease and
+  exec pushes the deadline to at least three hours away, or half an hour past the lease's expiry if that is later. A
+  session that dies therefore stops costing money within about five hours.
+- A single command that runs past the deadline is killed.
+- A boat that fails to start or cannot be prepared for a lease is deleted at once, but not one that merely could not be
+  reached. One that is found later to be of no use (kd died while creating it, its disposable lease expired, or boat
+  reports it as failed) is deleted by the next `lease`, `budget` or `close`, so it does not use up the budget.
+- If a delete is not confirmed, the boat stays listed, is never handed out, and `close` reports it.
+- `close` deletes the boats on record even when boat cannot list others. It then keeps the record and fails, so that it
+  can be run again.
+
+### Leases
+
+- `--minutes` is required, from 1 to 240. There is no default, because the agent should estimate the work.
+- An unexpired lease keeps its boats away from every other lease. An expired one cannot be renewed, since its boats may
+  already be someone else's.
+- A new lease prefers boats holding this checkout's tree, then empty ones, then those holding another checkout's tree.
+- `--at-least K` accepts fewer than `--count` boats when the budget or the free starts run short.
+- `--disposable` is for work that changes the boat outside the tree. Those boats are always deleted afterwards.
+- `renew` checks again, after pushing the deadlines, that the lease still has a usable boat.
+- `close` refuses while a lease is unexpired or a command is running, unless `--force`.
+
+Pool records and boats are guarded by kernel locks, which are released when their holder dies.
+
+### Sync
+
+- `exec` ships the working copy, uncommitted changes included, and unpacks it at the checkout's own absolute path. The
+  command runs in the same directory below it as `exec` was started in. The path must have at least two components, use
+  only letters, digits and `._+@-`, and lie outside `/home/user`; other checkouts are refused.
+- In a jj checkout that means the files in `@`. In a git checkout it means tracked files. Untracked files that git does
+  not ignore are shipped only with `--untracked`. Without it, kd warns and says how many it left behind.
+- Unchanged files keep their times and changed ones get the time of the sync, so builds are incremental.
+- A sync deletes only files that an earlier sync shipped and the checkout no longer has. Anything the boat produced
+  (`target/`, `.venv/`, `build/`) survives without being listed anywhere.
+- `--fresh` starts from an empty tree. A boat holds one checkout's tree at a time.
+- The tree's `.git` is a one-commit repository of the shipped files. History is not shipped.
+- Submodule contents are not shipped, and kd warns when there are any.
+
+### Exec
+
+- A boat runs one command at a time. A second `exec` on it fails at once rather than waiting.
+- `exec` streams the output and exits with the command's status. When kd itself fails, it exits 125, on the boat too. If
+  the command also exits 125, `summary.txt` tells the two apart. A command that does not exist gives 127.
+- If the reader of kd's output goes away, the command still runs to its end.
+- `--out DIR` (new or empty) also receives `console.log` and `summary.txt`: command, source revision, elapsed time and
+  exit status. Other files come back through `pull`.
+- On SIGTERM or SIGINT, kd stops the command on the boat and exits with 128 plus the signal.
+- If kd cannot confirm how a command ended, it counts as failed (125), and kd tries to stop it. The boat and its tree
+  stay.
+- Every step kd takes on a boat first stops anything an earlier command left running, and fails if it cannot. Containers
+  are the exception: they are removed when a new lease takes the boat.
+- Commands run without the extra file-reading capability that boat's own exec grants, so permission tests behave as they
+  would in a normal login.
+- `--no-sync` runs a command in `/home/user`, without touching the tree or running the project's setup. With `push` and
+  `pull`, this is what a project's own scripts build on.
+
+### Copies
+
+`push` and `pull` copy a file or a directory. Remote paths are absolute or relative to the checkout's root on the boat.
+A pushed directory merges into an existing one. A pulled one needs a local path that does not exist, and appears there
+only when it is complete. Both count as using the boat, so they fail while a command runs on it.
+
+### Project setup
+
+Most projects should need none. When one does, it has a `.kd/boatpool.toml`, or the caller passes `--config FILE` to
+`exec` for a repository that should not carry one:
+
+```toml
+packages = ["libfontconfig-dev", "musl-tools"] # apt packages
+setup = "scripts/boat-setup.sh" # runs on the boat after the first sync, from the tree's root
+min_free_gb = 55 # refuse to start a command with less free disk than this
+```
+
+Packages are installed once per boat, and again when the list changes. The script runs once per tree: again when it or
+the packages change, and whenever the tree was emptied (`--fresh`, or another checkout's turn), since it may have built
+things there. kd deletes no build output to make room. A project that wants that does it in its own command.
+
+### Trust
+
+- Boats are created with `--no-env --no-snapshots --no-monitoring`: they get none of the boat account's secrets, and
+  boat keeps neither their disk nor their command output.
+- They get no GitHub, cloud, registry or agent credentials, and no SSH agent. Work that needs private dependencies stays
+  local.
+
+### Epoch
+
+kd has no releases, and everyone installs the latest main. The epoch is how callers and saved pools notice that kd has
+changed underneath them. It is a number in the source, separate from the crate version, and covers only `boatpool`.
+
+There are two constants, `EPOCH` and `OLDEST_SUPPORTED`:
+
+- `EPOCH` goes up by one on any change that a caller or a saved pool could notice, additions included.
+- `OLDEST_SUPPORTED` is raised to the new epoch only when the change breaks something older.
+
+`kd boatpool epoch` prints both. They are used in two places:
+
+- **Scripts.** A caller such as Farhelm passes `--epoch N`, the epoch it was written against, on each call. If N is
+  above `EPOCH`, kd is too old, and the error says to run `kd cargo scode update`. If N is below `OLDEST_SUPPORTED`, the
+  script is what needs updating. Either way kd exits 125 before doing anything. Agents following `instructions` do not
+  pass it, since the guide comes from the same binary.
+- **Saved pools.** Each pool records the epoch that last wrote it, and the same two comparisons apply when kd opens it.
+  This covers kd being updated while a session is using a pool.
+
+`list` and `close` work whatever the epoch, though `close` then needs `--force`, because kd cannot read the leases. The
+fields they need (each boat's name and id) never change format, so an update can never strand boats that are still
+billing.
+
+A test compares the command-line definitions and the record format with a checked-in copy. Changing either fails the
+test until the copy is updated, and its message asks whether the epoch must move. It cannot catch a change in behavior
+behind an unchanged interface; that is left to review.
+
+A kd from before `boatpool` existed fails with an unknown-command error. The skillette tells the agent to report that
+and suggest the update.
+
+### Failures
+
+Every failure of kd itself in `boatpool` exits 125, except a malformed command line, which exits 2. A command that
+itself exits 125 cannot be told apart by status alone; `summary.txt` can.
+
+`kd boatpool instructions` prints `docs/boatpool.md`, the guide for agents, which is built into the binary. It needs no
+login, network or checkout.
+
 ## kd boatworker
 
 The boat.dev counterpart of `kd ubiworker`; boat calls its VMs sandboxes. This section records where boatworkers differ
